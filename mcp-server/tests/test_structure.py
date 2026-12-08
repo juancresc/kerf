@@ -118,3 +118,21 @@ def test_caster_rating(srv):
     j(srv.update_group(gid, assembly={**srv.store.doc.group_by_id(gid).assembly, "capacity": 5}))
     sup = j(srv.describe_structure())["strength"]["supports"]
     assert sup["count"] == 1 and sup["status"] == "overloaded"
+
+
+def test_hinged_move_turns_about_pivot(srv):
+    """move with a pivot is a hinge: the slider value is degrees about axis through the pivot."""
+    j(srv.set_params([{"name": "door", "min": 0, "max": 90}]))
+    door = {"position": [0, 0, 0], "thickness": 18,
+            "move": {"param": "door", "axis": [0, 1, 0], "pivot": [0, 0, 0]}}
+    r = j(srv.apply_ops(board("Door", 0, 0, 400, 700, door) + board("Leg", 500, 0, 18, 700, {"position": [-300, 0, 0]})))
+    assert "error" not in r, r
+    g = next(g for g in srv.store.doc.groups if g.name == "Door")
+    assert g.assembly["move"]["pivot"] == [0, 0, 0]
+    shut = {p["name"]: p["center"] for p in j(srv.describe_structure(params={"door": 0}))["parts"]}
+    turned = {p["name"]: p["center"] for p in j(srv.describe_structure(params={"door": 90}))["parts"]}
+    x0, y0, z0 = shut["Door"]
+    x1, y1, z1 = turned["Door"]
+    assert (x0, z0) == (pytest.approx(200, abs=0.5), pytest.approx(9, abs=0.5))
+    # +90° about +Y maps (x, z) → (z, −x)
+    assert (x1, y1, z1) == (pytest.approx(9, abs=0.5), pytest.approx(y0, abs=0.1), pytest.approx(-200, abs=0.5))

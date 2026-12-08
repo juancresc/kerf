@@ -466,7 +466,9 @@ dialog:has(.connect) { max-width: min(760px, calc(100vw - 32px)); width: 760px; 
   position: absolute; left: 12px; top: 12px; z-index: 3; min-width: 250px; max-width: 320px;
   background: rgba(255,255,255,.95); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
   box-shadow: 0 4px 16px rgba(0,0,0,.1); font-size: 12px;
+  max-height: calc(100% - 24px); display: flex; flex-direction: column; box-sizing: border-box;
 }
+.view3d-panel .p3-body { overflow-y: auto; overscroll-behavior: contain; min-height: 0; margin: 0 -12px -10px; padding: 0 12px 10px; }
 .view3d-panel h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin: 0 0 6px; }
 .view3d-panel .param { margin: 8px 0; }
 .view3d-panel .param label { display: flex; justify-content: space-between; margin-bottom: 3px; }
@@ -475,8 +477,12 @@ dialog:has(.connect) { max-width: min(760px, calc(100vw - 32px)); width: 760px; 
 .view3d-panel .note { color: var(--muted); line-height: 1.4; margin-top: 6px; }
 .view3d-panel .p3-head, .view3d-panel .p3-line { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .view3d-panel .p3-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.p3-toggle { border: 0; background: none; padding: 0 2px; cursor: pointer; color: var(--muted); font-size: 11px; }
-.view3d-panel.collapsed { min-width: 0; }
+.p3-toggle { flex: none; align-self: center; width: 22px; height: 22px; padding: 0; cursor: pointer; border: 1px solid var(--border);
+  border-radius: 5px; background: #fff; color: #333; font-size: 13px; line-height: 1; }
+.p3-toggle:hover { background: #eef2f7; border-color: #9aa4b2; }
+.view3d-panel .p3-head { flex: none; align-items: center; }
+.view3d-panel.collapsed { min-width: 0; padding: 4px; background: rgba(255,255,255,.75); }
+.view3d-panel.collapsed .p3-title, .view3d-panel.collapsed .link-btn { display: none; }
 .view3d-panel.collapsed .p3-body { display: none; }
 .view3d-panel.collapsed .p3-head { margin: 0; }
 .link-btn { border: 0; background: none; padding: 0; color: var(--accent, #2d6cdf); cursor: pointer; font: inherit; font-size: 11px;

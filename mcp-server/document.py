@@ -62,7 +62,8 @@ class Group:
     Groups can contain groups (parent). `qty` is for nesting/exports; `assembly` places the
     part in 3D: {"matrix": [a,b,c,d,e,f] doc→part 2D, "thickness", "position": [x,y,z],
     "rotation": [rx,ry,rz] degrees, "color", "material": {"type", "name", "density"} (this part's own),
-    "mass" (kg, for bought parts), "move": {"param", "axis"}}."""
+    "mass" (kg, for bought parts), "move": {"param", "axis"[, "pivot"]}: slides along axis × slider value,
+    or with a pivot [x, y, z] (world mm) turns slider-value degrees about axis through the pivot (a hinge)}."""
     id: str
     name: str
     parent: str | None = None
@@ -180,6 +181,8 @@ def clean_assembly(a, strict=False):
             if not isinstance(m, dict) or not re.fullmatch(r"[A-Za-z_]\w{0,39}", str(m.get("param", ""))):
                 raise DocError("move must be {param, axis}")
             out["move"] = {"param": m["param"], "axis": _numbers(m.get("axis", [0, 1, 0]), 3)}
+            if m.get("pivot") is not None:    # a hinge: the slider value is degrees about axis through pivot
+                out["move"]["pivot"] = _numbers(m["pivot"], 3)
         if a.get("material"):   # this part's own material (3D look), instead of the project's
             m = a["material"]
             if not isinstance(m, dict) or m.get("type") not in MATERIAL_TYPES:

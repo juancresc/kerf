@@ -63,7 +63,7 @@ Each entity's `assembly` has these fields:
 - **`matrix [a,b,c,d,e,f]`** maps drawing coordinates to the part's own 2D coordinates (x right, y up): `local = (a·x + c·y + e, b·x + d·y + f)`. **Usually leave it out:** a new placement gets `[1, 0, 0, -1, -ox, oy + h]` (origin at the drawing's bottom-left corner), an updated one keeps its matrix, and `"matrix": "auto"` recomputes it from the drawing now. It follows the part when it's moved or turned on the sheet.
 - **`thickness`**: the extrusion along local +z. **Leave it out for parts cut from the sheet** so they follow the material thickness (`set_material`); set it only for other stock (rods, hardware). The **top face** is at z = thickness; it's the router face, where pockets are cut.
 - **`rotation`** in degrees (Euler XYZ), then **`position`**: where the local origin goes, in world mm.
-- Optional: `color`, and `move: {param, axis}` to slide the part with a `set_params` slider.
+- Optional: `color`, and `move: {param, axis}` to slide the part with a `set_params` slider, or `move: {param, axis, pivot}` to turn it (slider value = degrees) about `axis` through the world point `pivot`: a door on its hinges.
 
 **Recipes** (local x/y below means after the default matrix: x right from the drawing's left edge, y up from its bottom edge):
 
@@ -77,7 +77,7 @@ Each entity's `assembly` has these fields:
 | Part turned on the sheet to fit | draw it upright, place it, then turn it (`transform_elements`, `arrange_parts`): the matrix follows | as its recipe | as its recipe | as its recipe |
 | Rod / dowel through side panels | its circle on HARDWARE, matrix mapping the circle centre to the panel's local (depth, height) | same as the panels | [start X, 0, front Z], thickness = rod length | — |
 
-**Moving parts:** `set_params([{name: "lift", label: "Height", min: 0, max: 450, step: 37.5, unit: "mm"}])`, then add `"move": {"param": "lift", "axis": [0, 1, 0]}` to each part that slides.
+**Moving parts:** `set_params([{name: "lift", label: "Height", min: 0, max: 450, step: 37.5, unit: "mm"}])`, then add `"move": {"param": "lift", "axis": [0, 1, 0]}` to each part that slides. **Doors:** `{name: "doors", label: "Doors", min: 0, max: 100, step: 5, unit: "°"}` and on each door (and its knob) `"move": {"param": "doors", "axis": [0, 1, 0], "pivot": [hinge X, 0, door front Z]}`: axis `[0, -1, 0]` swings a door hinged on its left edge open toward the viewer, `[0, 1, 0]` one hinged on its right edge.
 
 **Nested entities:** group a drawer's 5 part-entities into one "Drawer 1" entity (the `group` op accepts entity ids). Quantities (`qty`) are used by `export_parts`.
 

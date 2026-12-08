@@ -121,11 +121,27 @@ def part_mass(doc: Document, g, thick: float) -> dict | None:
 
 
 def _offset(g, params: dict):
+    """The slider's move as a function on world points: a slide along axis, or with a pivot a turn
+    of slider-value degrees about axis through the pivot (a hinge)."""
     mv = (g.assembly or {}).get("move")
-    if mv and mv.get("param") in params:
-        s = params[mv["param"]]
-        return tuple(c * s for c in mv.get("axis", (0, 1, 0)))
-    return (0.0, 0.0, 0.0)
+    if not (mv and mv.get("param") in params):
+        return lambda q: list(q)
+    s = params[mv["param"]]
+    ax = mv.get("axis", (0, 1, 0))
+    if mv.get("pivot") is None:
+        return lambda q: [c + a * s for c, a in zip(q, ax)]
+    n = math.sqrt(sum(a * a for a in ax)) or 1.0
+    k = [a / n for a in ax]
+    t = math.radians(s)
+    c, si = math.cos(t), math.sin(t)
+    pv = mv["pivot"]
+
+    def turn(q):                               # Rodrigues' rotation about k through pv
+        v = [a - b for a, b in zip(q, pv)]
+        kv = sum(a * b for a, b in zip(k, v))
+        x = [k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]]
+        return [pv[i] + v[i] * c + x[i] * si + k[i] * kv * (1 - c) for i in range(3)]
+    return turn
 
 
 def structure_report(doc: Document, params: dict | None = None, loads=None, push_height=None) -> dict:
@@ -145,12 +161,12 @@ def structure_report(doc: Document, params: dict | None = None, loads=None, push
         if not m:
             continue
         p, off = m["solid"], _offset(g, vals)
-        w = [c + o for c, o in zip(p.world(*m["local"]), off)]
+        w = off(p.world(*m["local"]))
         lo, hi = [math.inf] * 3, [-math.inf] * 3
         for poly in p.outers:
             for x, y in poly:
                 for z in (0, p.t):
-                    q = [c + o for c, o in zip(p.world(x, y, z), off)]
+                    q = off(p.world(x, y, z))
                     floor_pts.append(q)
                     for i in range(3):
                         lo[i], hi[i] = min(lo[i], q[i]), max(hi[i], q[i])

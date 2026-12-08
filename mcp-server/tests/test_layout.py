@@ -113,6 +113,12 @@ def test_arrange_packs_parts_on_sheets_and_keeps_3d(srv):
                if srv.store.doc.group_by_id(g).name == "P6")
     d = srv.store.doc
     assert sum(1 for e in d.elements if e.layer == "SHEETS" and e.tag == "rect") == r["sheets"]
+    # grouping the parts into one assembly entity doesn't make the assembly a "piece" that must fit a sheet
+    j(srv.apply_ops([{"op": "group", "items": [g.id for g in d.groups if g.name in ("P0", "P1", "P2", "P3")],
+                      "name": "Cabinet"}]))
+    big = {srv.store.doc.group_by_id(i["ids"][0]).name for i in j(srv.check_cnc())["issues"]
+           if i["kind"] == "bigger_than_sheet"}
+    assert big == {"P6"}, big
     notes = next(g for g in d.groups if g.name == "Notes")
     assert len(d.descendants(notes.id)) == 2
     # again: sheets are redrawn, not duplicated; the notes entity is replaced

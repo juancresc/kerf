@@ -309,7 +309,7 @@ function buildScene() {
     mesh.userData.ids = ids;
     mesh.userData.material = { mat: look, color, thickness };
     partsRoot.add(mesh);
-    parts.push({ mesh, base, move: a.move });
+    parts.push({ mesh, base, baseQuat: mesh.quaternion.clone(), move: a.move });
     count++;
   }
   computeExplodeDirections();
@@ -326,7 +326,7 @@ let explodeScale = 0;
 
 /** Each part moves away from the model's centre along the line through its own centre. */
 function computeExplodeDirections() {
-  for (const p of parts) p.mesh.position.copy(p.base);
+  for (const p of parts) { p.mesh.position.copy(p.base); p.mesh.quaternion.copy(p.baseQuat); }
   const all = new THREE.Box3().setFromObject(partsRoot);
   if (all.isEmpty()) return;
   const center = all.getCenter(new THREE.Vector3());
@@ -342,9 +342,19 @@ function computeExplodeDirections() {
 function applyParams() {
   for (const p of parts) {
     const pos = p.base.clone();
+    p.mesh.quaternion.copy(p.baseQuat);
     if (p.move && values[p.move.param] !== undefined) {
       const ax = p.move.axis || [0, 1, 0];
-      pos.add(new THREE.Vector3(ax[0], ax[1], ax[2]).multiplyScalar(values[p.move.param]));
+      const v = values[p.move.param];
+      if (p.move.pivot) {           // a hinge: turn v degrees about the axis through the pivot
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(ax[0], ax[1], ax[2]).normalize(),
+                                                          THREE.MathUtils.degToRad(v));
+        const pv = new THREE.Vector3(...p.move.pivot);
+        pos.sub(pv).applyQuaternion(q).add(pv);
+        p.mesh.quaternion.premultiply(q);
+      } else {
+        pos.add(new THREE.Vector3(ax[0], ax[1], ax[2]).multiplyScalar(v));
+      }
     }
     if (explode && p.explodeDir) pos.add(p.explodeDir.clone().multiplyScalar(explode * explodeScale));
     // Moving parts (the ones a slider drives) also lift off the fixed base as one assembly, so
@@ -408,7 +418,7 @@ function renderPanel(mode, count) {
   const m = app.doc.material || {};
   const moving = parts.filter(p => p.move).length;
   panel.classList.toggle('collapsed', panelCollapsed);
-  panel.innerHTML = `<h3 class="p3-head"><button class="p3-toggle" data-collapse title="${panelCollapsed ? 'Show' : 'Hide'} the panel">${panelCollapsed ? '▸' : '▾'}</button>
+  panel.innerHTML = `<h3 class="p3-head"><button class="p3-toggle" data-collapse title="${panelCollapsed ? 'Show' : 'Hide'} the panel">${panelCollapsed ? '☰' : '▾'}</button>
       <span class="p3-title" data-collapse>3D preview — ${esc(app.server.name)}</span>
       <button class="link-btn" data-edit="rename-project" title="Rename the project (not the file)">Rename</button></h3>
     <div class="p3-body">
@@ -430,7 +440,7 @@ function renderPanel(mode, count) {
     <div class="p3-structure" ${structureOn && mode === 'assembly' ? '' : 'hidden'}></div>
     ${mode === 'flat' ? `<p class="note">No part has a 3D position yet, so everything is shown flat, as on the sheet, at the material thickness.
       To assemble: group each part (select its shapes → ⌘G), then “Place in 3D…” in the Inspector — or ask Claude to place them.</p>` : ''}
-    <p class="note">${navMode === 'move' ? 'Drag: move' : 'Drag: rotate'} · Shift+drag or right-drag: ${navMode === 'move' ? 'rotate' : 'move'} · scroll: zoom to pointer ·
+    <p class="note p3-nav">${navMode === 'move' ? 'Drag: move' : 'Drag: rotate'} · Shift+drag or right-drag: ${navMode === 'move' ? 'rotate' : 'move'} · scroll: zoom to pointer ·
       arrows: move · double-click a part: centre on it</p>
     </div>`;
 }
@@ -457,7 +467,7 @@ panel.addEventListener('click', (e) => {
     try { localStorage.setItem('kerf.p3Collapsed', panelCollapsed ? '1' : ''); } catch (_) {}
     const t = panel.querySelector('.p3-toggle');
     panel.classList.toggle('collapsed', panelCollapsed);
-    t.textContent = panelCollapsed ? '▸' : '▾';
+    t.textContent = panelCollapsed ? '☰' : '▾';
     t.title = `${panelCollapsed ? 'Show' : 'Hide'} the panel`;
     return;
   }
@@ -812,7 +822,7 @@ function renderStructurePanel(d) {
 }
 
 function renderPanelNote() {
-  const note = [...panel.querySelectorAll('.note')].pop();
+  const note = panel.querySelector('.p3-nav');
   if (note) note.innerHTML = `${navMode === 'move' ? 'Drag: move' : 'Drag: rotate'} · Shift+drag or right-drag: ${navMode === 'move' ? 'rotate' : 'move'} · scroll: zoom to pointer · arrows: move · double-click a part: centre on it`;
 }
 

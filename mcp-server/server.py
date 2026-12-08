@@ -909,8 +909,9 @@ def cnc_issues(d) -> dict:
         cut_els = [e for e in els if e.layer in cut]
         if els and cut_els and not any(e.layer == "CUT_OUTSIDE" for e in cut_els) and d.has_layer("CUT_OUTSIDE"):
             add("no_outline", [g.id], f"Entity '{g.name}' has no CUT_OUTSIDE outline")
-        b = bbox(cut_els) if cut_els else None
-        if b and sw and sh:
+    for g in layout.pieces(d) if sw and sh else ():     # single pieces of stock, not assemblies of them
+        b = bbox([e for e in (d.element(i) for i in d.descendants(g.id)) if e.layer in cut])
+        if b:
             w, h = b[2] - b[0], b[3] - b[1]
             if not ((w <= sw and h <= sh) or (w <= sh and h <= sw)):
                 add("bigger_than_sheet", [g.id], f"Entity '{g.name}' ({w:.0f} × {h:.0f}) doesn't fit a {sw:g} × {sh:g} sheet")
