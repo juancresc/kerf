@@ -578,14 +578,15 @@ def apply_op(doc: Document, op: dict):
         if op.get("exist_ok") and doc.has_layer(op["name"]):   # scripts re-run: update it instead
             return doc.update_layer(op["name"], None, op.get("color"), op.get("line_style"), None, None,
                                     op.get("export"), op.get("description"),
-                                    op["depth"] if "depth" in op else ...).name
+                                    op["depth"] if "depth" in op else ..., op.get("sheets")).name
         return doc.add_layer(op["name"], op.get("color", "#000000"), op.get("line_style", "solid"),
                              op.get("export", True), op.get("visible", True), op.get("locked", False),
-                             op.get("description", ""), op.get("depth")).name
+                             op.get("description", ""), op.get("depth"), bool(op.get("sheets"))).name
     if kind == "update_layer":
         return doc.update_layer(op["name"], op.get("new_name"), op.get("color"), op.get("line_style"),
                                 op.get("visible"), op.get("locked"), op.get("export"),
-                                op.get("description"), op["depth"] if "depth" in op else ...).name
+                                op.get("description"), op["depth"] if "depth" in op else ...,
+                                op.get("sheets")).name
     if kind == "set_layer_visibility":
         return doc.update_layer(op["name"], visible=op["visible"]).name
     if kind == "remove_layer":
@@ -652,6 +653,12 @@ def apply_op(doc: Document, op: dict):
     if kind == "set_material":
         doc.material = clean_material(op.get("material"), doc.material)
         return None
+    if kind == "set_dims3d":
+        from document import clean_dims3d
+        doc.dims3d = clean_dims3d(op.get("dims3d"))
+        if len(doc.dims3d) != len(op.get("dims3d") or []):
+            raise DocError("Invalid 3D dimension: each needs a and b ([x, y, z] world mm, different), a label")
+        return len(doc.dims3d)
     if kind == "set_params":
         from document import clean_params
         doc.params = clean_params(op["params"])
@@ -685,7 +692,7 @@ def describe(ops: list[dict]) -> str:
              "remove_layer": "Delete layer", "move_layer": "Move layer", "set_size": "Resize document",
              "set_background": "Background", "set_background_opacity": "Background opacity",
              "clear": "Clear", "replace_svg": "Edit code", "import_svg": "Import SVG",
-             "group": "Group", "ungroup": "Ungroup", "set_group": "Move to entity", "update_group": "Edit entity", "set_params": "Parameters",
+             "group": "Group", "ungroup": "Ungroup", "set_group": "Move to entity", "update_group": "Edit entity", "set_params": "Parameters", "set_dims3d": "3D dimensions",
              "set_material": "Material", "set_title": "Rename project", "set_generator": "Generator", "move": "Move",
              "transform": "Transform", "arrange": "Arrange on sheets"}
     kinds = {op.get("op") for op in ops}

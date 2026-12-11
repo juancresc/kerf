@@ -90,6 +90,7 @@ const MENUS = [
   ]],
   ['Export', [
     [() => app.view === '3d' ? 'Print 3D view (for the carpenter)…' : 'Print drawing (for the carpenter)…', actions.printView, MOD + 'P'],
+    ['Cut list for the lumber yard — print / PDF…', actions.printCutList],
     '-',
     ['# For the CNC'],
     ['CNC file — SVG (mm)', actions.exportCnc, MOD + 'E'],
@@ -185,6 +186,7 @@ toolbar.innerHTML = [
   `<select class="tb-select" id="tb-grid-size" title="Grid / snap size">${[0.5, 1, 2, 5, 10, 25, 50, 100].map(g => `<option value="${g}">${g} mm</option>`).join('')}</select>`,
   tb('dims', icons.dims, 'Show selection dimensions (D)'),
   '<span class="tb-spacer"></span>',
+  tb('cutlist', icons.cutlist, 'Cut list for the lumber yard: only the pieces to cut, laid out for a panel saw (print / save as PDF)', 'Cut list'),
   '<button class="tb-btn tb-material" id="tb-material" title="Material & stock (click to change)"><span class="mat-dot"></span><span id="tb-material-label">Material</span></button>',
   tb('3d', icons.cube, '3D preview (3)', '3D'),
   tb('code', icons.code, `SVG code (${MOD}/)`),
@@ -211,6 +213,7 @@ click('grid', () => canvas.setGrid({ showGrid: !app.showGrid }));
 click('snap', () => canvas.setGrid({ snap: !app.snap }));
 click('dims', () => canvas.setShowDims(!app.showDims));
 click('3d', () => actions.toggle3d());
+click('cutlist', () => actions.printCutList());
 click('code', toggleCode);
 click('side', toggleSide);
 click('material', actions.materialDialog);

@@ -22,6 +22,8 @@ let navMode = 'rotate';      // left-drag: 'rotate' or 'move' (pan)
 let seeThrough = false;      // semi-transparent parts to see hidden pockets, pins, joints
 let structureOn = (() => { try { return localStorage.getItem('kerf.p3Structure') === '1'; } catch (_) { return false; } })();
 let structRoot = null;       // overlay: footprint, centre of mass, loads
+let dimsRoot = null;         // overlay: the document's 3D dimensions (doc.dims3d)
+let dimsOn = (() => { try { return localStorage.getItem('kerf.p3Dims') !== '0'; } catch (_) { return true; } })();
 let structData = null;       // last describe_structure result for this view
 const loadsByTab = {};       // tab id → [{part (id), name, kg}] (preview only, not saved)
 let textured = (() => { try { return localStorage.getItem('kerf.p3Textures') !== '0'; } catch (_) { return true; } })();
@@ -50,6 +52,7 @@ bar.innerHTML = `<button class="tool" data-nav="rotate" title="Rotate (V): drag 
   <button class="tool" data-nav="move" title="Move (H): drag to slide the view">${icons.pan}</button>
   <span class="sep"></span>
   <button class="tool" data-fit title="Reset view">${icons.fit}</button>
+  <button class="tool" data-dims-tool title="Dimensions on / off (medidas): blue = measured, red = FALTA">${icons.measure}</button>
   <button class="tool" data-print title="Print this view (⌘P): just the picture, for the carpenter">${icons.print}</button>`;
 host.appendChild(bar);
 bar.addEventListener('click', (e) => {
@@ -57,6 +60,7 @@ bar.addEventListener('click', (e) => {
   if (!b) return;
   if (b.dataset.nav) { setNavMode(b.dataset.nav); renderPanelNote(); }
   else if (b.dataset.fit !== undefined) { if (controls) fitView(); }
+  else if (b.dataset.dimsTool !== undefined) setDims(!dimsOn);
   else if (b.dataset.print !== undefined) document.dispatchEvent(new Event('print-view'));
 });
 setNavMode(navMode);
@@ -137,11 +141,13 @@ function setup() {
   scene.add(partsRoot);
   structRoot = new THREE.Group();
   scene.add(structRoot);
+  dimsRoot = new THREE.Group();
+  scene.add(dimsRoot);
   applyLook();
   new ResizeObserver(resize).observe(host);
   const loop = () => {
     requestAnimationFrame(loop);
-    if (!document.getElementById('view3d').hidden) { controls.update(); renderer.render(scene, camera); }
+    if (!document.getElementById('view3d').hidden) { controls.update(); renderer.render(scene, camera); placeDimLabels(); }
   };
   loop();
 }
@@ -246,7 +252,7 @@ function flatAssembly() {
 let builtKey = null;
 function contentKey(doc) {
   // What the 3D model depends on (not selection, visibility or the view)
-  return JSON.stringify([doc.elements, doc.groups, doc.material, doc.params, doc.layers.map(l => [l.name, l.export, l.depth])]);
+  return JSON.stringify([doc.elements, doc.groups, doc.material, doc.params, doc.dims3d, doc.layers.map(l => [l.name, l.export, l.depth])]);
 }
 
 function disposeParts() {
@@ -313,6 +319,7 @@ function buildScene() {
     count++;
   }
   computeExplodeDirections();
+  buildDims(doc.dims3d || []);
   applyParams();
   highlightSelection();
   applySeeThrough();
@@ -363,7 +370,145 @@ function applyParams() {
     p.mesh.position.copy(pos);
   }
   if (structRoot) structRoot.visible = !explode;
+  applyDimStyle();
   fitStage();
+}
+
+// ── 3D dimensions ─────────────────────────────────────────────
+// doc.dims3d: [{a, b, label, kind}] in world mm. kind "measured" (taken on site, blue), "design"
+// (grey) or "missing" (red, FALTA: still to be measured). Thin lines drawn on top of everything,
+// with small end marks; the labels are HTML on top of the canvas, showing just the number (the
+// rest of the label on hover and in the panel's list), and nudged apart so they never overlap.
+const DIM_COLORS = { measured: '#1d4ed8', design: '#4b5563', missing: '#dc2626' };
+let dimItems = [];                // [{d, line, marks, el, mid}]
+let dimHover = -1;                // highlighted dimension (hover in the list or on its label)
+let dimsListOpen = (() => { try { return localStorage.getItem('kerf.p3DimsOpen') !== '0'; } catch (_) { return true; } })();
+let dimFilter = (() => { try { return localStorage.getItem('kerf.p3DimFilter') || 'all'; } catch (_) { return 'all'; } })();
+const dimLayer = document.createElement('div');
+dimLayer.className = 'dim-labels';
+host.appendChild(dimLayer);
+
+/** "510 azulejo → techo" → {value: "510", text: "azulejo → techo"}; FALTA when missing. */
+function dimParts(d) {
+  if (d.kind === 'missing') return { value: 'FALTA', text: d.label || '' };
+  const m = /^\s*([\d.,–-]+(?:\s*mm)?)\s*(.*)$/.exec(d.label || '');
+  const len = Math.round(new THREE.Vector3(...d.a).distanceTo(new THREE.Vector3(...d.b)));
+  return m ? { value: m[1], text: m[2] } : { value: String(len), text: d.label || '' };
+}
+
+const dimShown = (d) => dimFilter === 'all' || d.kind === dimFilter;
+
+function buildDims(dims) {
+  if (!dimsRoot) return;
+  dimsRoot.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+  dimsRoot.clear();
+  dimLayer.innerHTML = '';
+  dimItems = [];
+  dimHover = -1;
+  if (!dims.length) { syncDimsButtons(); return; }
+  const box = new THREE.Box3().setFromObject(partsRoot);
+  const size = box.isEmpty() ? 1000 : box.getSize(new THREE.Vector3()).length();
+  const tick = size * 0.004;
+  dims.forEach((d, i) => {
+    const color = DIM_COLORS[d.kind] || DIM_COLORS.design;
+    const a = new THREE.Vector3(...d.a), b = new THREE.Vector3(...d.b);
+    const mat = new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.55 });
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), mat);
+    line.renderOrder = 1000;
+    // end marks: short strokes across the line, in the plane facing the most common view (up or front)
+    const dir = b.clone().sub(a).normalize();
+    const across = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const ends = [a, b].flatMap(p => [p.clone().addScaledVector(across, -tick), p.clone().addScaledVector(across, tick)]);
+    const marks = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ends), mat);
+    marks.renderOrder = 1000;
+    dimsRoot.add(line, marks);
+    const { value, text } = dimParts(d);
+    const el = document.createElement('div');
+    el.className = `dim-label ${d.kind}`;
+    el.dataset.dim = i;
+    el.innerHTML = `<b>${esc(value)}</b><span>${esc(text)}</span>`;
+    el.title = d.kind === 'missing' ? `FALTA: ${d.label}` : d.label;
+    dimLayer.appendChild(el);
+    dimItems.push({ d, line, marks, mat, el, a, b });
+  });
+  applyDimStyle();
+  syncDimsButtons();
+}
+
+/** Visibility, filter and highlight of every dimension. */
+function applyDimStyle() {
+  const on = dimsOn && !explode;
+  if (dimsRoot) dimsRoot.visible = on;
+  dimLayer.hidden = !on;
+  dimItems.forEach((it, i) => {
+    const shown = dimShown(it.d);
+    it.line.visible = it.marks.visible = shown;
+    it.el.style.display = shown ? '' : 'none';
+    const hl = dimHover === i, dim = dimHover >= 0 && !hl;
+    it.mat.opacity = dim ? 0.15 : hl ? 1 : 0.55;
+    it.el.classList.toggle('hl', hl);
+    it.el.classList.toggle('faded', dim);
+  });
+  panel.querySelectorAll('[data-dim-row]').forEach(r => r.classList.toggle('hl', +r.dataset.dimRow === dimHover));
+}
+
+function setDimHover(i) {
+  if (i === dimHover) return;
+  dimHover = i;
+  applyDimStyle();
+}
+
+dimLayer.addEventListener('pointerover', (e) => { const l = e.target.closest('[data-dim]'); if (l) setDimHover(+l.dataset.dim); });
+dimLayer.addEventListener('pointerout', (e) => { if (e.target.closest('[data-dim]')) setDimHover(-1); });
+
+/** Each frame: write each label ON its line (turned to the line's angle, just above it, kept upright).
+ *  If it would cover another label, slide it along its own line. */
+function placeDimLabels() {
+  if (dimLayer.hidden || !dimItems.length) return;
+  const w = host.clientWidth, h = host.clientHeight;
+  const toScreen = (p) => { const v = p.clone().project(camera); return { x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h, z: v.z }; };
+  const placed = [];
+  const items = dimItems.filter(it => it.el.style.display !== 'none');
+  if (dimHover >= 0) items.sort((p, q) => (q === dimItems[dimHover]) - (p === dimItems[dimHover]));
+  for (const it of items) {
+    const A = toScreen(it.a), B = toScreen(it.b);
+    if (A.z > 1 || B.z > 1) { it.el.style.visibility = 'hidden'; continue; }
+    let ang = Math.atan2(B.y - A.y, B.x - A.x);
+    if (ang > Math.PI / 2) ang -= Math.PI; else if (ang < -Math.PI / 2) ang += Math.PI;   // upright text
+    const len = Math.hypot(B.x - A.x, B.y - A.y);
+    const bw = it.el.offsetWidth, bh = it.el.offsetHeight;
+    const nx = Math.sin(ang), ny = -Math.cos(ang);           // "above the line" on screen
+    const off = bh / 2 + 1;
+    // axis-aligned size of the turned label, for the overlap test
+    const ew = Math.abs(bw * Math.cos(ang)) + Math.abs(bh * Math.sin(ang));
+    const eh = Math.abs(bw * Math.sin(ang)) + Math.abs(bh * Math.cos(ang));
+    let cx, cy;
+    for (const t of [0.5, 0.3, 0.7, 0.18, 0.82, 0.5]) {
+      cx = A.x + (B.x - A.x) * t + nx * off; cy = A.y + (B.y - A.y) * t + ny * off;
+      if (!placed.some(r => Math.abs(r.x - cx) * 2 < r.w + ew && Math.abs(r.y - cy) * 2 < r.h + eh)) break;
+    }
+    placed.push({ x: cx, y: cy, w: ew, h: eh });
+    it.el.style.visibility = '';
+    it.el.classList.toggle('short', len < bw * 0.8);
+    it.el.style.transform = `translate(${(cx - bw / 2).toFixed(1)}px, ${(cy - bh / 2).toFixed(1)}px) rotate(${ang.toFixed(4)}rad)`;
+  }
+}
+
+/** Dimensions on / off: the panel switch and the tool bar button stay in step. */
+function setDims(on) {
+  dimsOn = on;
+  try { localStorage.setItem('kerf.p3Dims', on ? '1' : '0'); } catch (_) {}
+  applyDimStyle();
+  syncDimsButtons();
+}
+
+function syncDimsButtons() {
+  const has = (app.doc?.dims3d || []).length > 0;
+  const tool = bar.querySelector('[data-dims-tool]');
+  tool.hidden = !has;
+  tool.classList.toggle('on', dimsOn);
+  const btn = panel.querySelector('[data-dims]');
+  if (btn) { btn.classList.toggle('on', dimsOn); btn.setAttribute('aria-checked', dimsOn); btn.innerHTML = `<i></i>${dimsOn ? 'On' : 'Off'}`; }
 }
 
 /** Lighting, tone mapping and edge lines for the current look (realistic or plain CAD). */
@@ -410,13 +555,17 @@ export function setExplode(v) {
   if (parts.length) applyParams();
 }
 
+let lastMode = 'assembly', lastCount = 0;
 let panelCollapsed = (() => { try { return !!localStorage.getItem('kerf.p3Collapsed'); } catch (_) { return false; } })();
 
 function renderPanel(mode, count) {
+  lastMode = mode; lastCount = count;
   const params = app.doc.params || [];
   for (const p of params) if (values[p.name] === undefined) values[p.name] = p.min ?? 0;
   const m = app.doc.material || {};
   const moving = parts.filter(p => p.move).length;
+  const dims = app.doc.dims3d || [];
+  const nMeasured = dims.filter(d => d.kind === 'measured').length, nMissing = dims.filter(d => d.kind === 'missing').length;
   panel.classList.toggle('collapsed', panelCollapsed);
   panel.innerHTML = `<h3 class="p3-head"><button class="p3-toggle" data-collapse title="${panelCollapsed ? 'Show' : 'Hide'} the panel">${panelCollapsed ? '☰' : '▾'}</button>
       <span class="p3-title" data-collapse>3D preview — ${esc(app.server.name)}</span>
@@ -425,18 +574,37 @@ function renderPanel(mode, count) {
     <div class="p3-line"><span>${mode === 'assembly' ? `${count} part(s), assembled` : `${count} piece(s) shown lying flat`}
       · ${esc(m.name || 'material')} ${m.thickness || 18} mm</span>
       <button class="link-btn" data-edit="material-dialog" title="Material, thickness and colour: every part is extruded to this thickness">Material…</button></div>
-    ${params.map(p => `<div class="param" title="A slider of this project. Parts whose 3D placement “moves with” it slide along their axis. Only changes the preview, not the drawing."><label><span>${esc(p.label || p.name)}</span>
-      <b data-val="${esc(p.name)}">${fmtParam(p, values[p.name])}</b></label>
-      <input type="range" min="${p.min ?? 0}" max="${p.max ?? 100}" step="${p.step ?? 1}" value="${values[p.name]}" data-param="${esc(p.name)}"></div>`).join('')}
-    ${params.length ? `<p class="note">${params.length > 1 ? 'Sliders move' : 'The slider moves'} ${moving} linked part(s) — preview only, the drawing is unchanged.</p>` : ''}
-    <div class="row"><button class="btn" data-edit="edit-sliders" title="Add, rename or change the range of the sliders (Inspector → 3D sliders)">${params.length ? 'Edit sliders…' : 'Add a slider…'}</button></div>
-    ${count > 1 ? `<div class="param" title="Pulls the parts apart, like an assembly manual. Parts that a slider moves also lift off the fixed base, so hidden joints show."><label><span>Assembly view (explode)</span><b data-val="__explode">${Math.round(explode * 100)}%</b></label>
-      <input type="range" min="0" max="1" step="0.01" value="${explode}" data-explode></div>` : ''}
-    <div class="row nav-row"><button class="btn" data-fit>Reset view</button>
-      <button class="btn ${seeThrough ? 'on' : ''}" data-see title="Semi-transparent parts: see pockets, pins and joints inside">See-through</button>
-      <button class="btn ${textured ? 'on' : ''}" data-tex title="Wood grain, plywood plies and finishes from the material type (off: plain colour)">Textures</button>
-      <button class="btn ${realistic ? 'on' : ''}" data-real title="Realistic light: soft shadows on a floor, reflections, no outline edges (off: flat CAD look with edges)">Realistic</button>
-      ${mode === 'assembly' ? `<button class="btn ${structureOn ? 'on' : ''}" data-structure title="Weight, centre of mass and stability: will it tip over, and how hard a push does it take">Structure</button>` : ''}</div>
+
+    <section class="p3-sec">
+      <div class="p3-sec-h">View</div>
+      <div class="chips">
+        <button class="chip ${seeThrough ? 'on' : ''}" data-see title="Semi-transparent parts: see pockets, pins and joints inside">See-through</button>
+        <button class="chip ${textured ? 'on' : ''}" data-tex title="Wood grain, plywood plies and finishes from the material type (off: plain colour)">Textures</button>
+        <button class="chip ${realistic ? 'on' : ''}" data-real title="Realistic light: soft shadows on a floor, reflections, no outline edges (off: flat CAD look with edges)">Realistic</button>
+        ${mode === 'assembly' ? `<button class="chip ${structureOn ? 'on' : ''}" data-structure title="Weight, centre of mass and stability: will it tip over, and how hard a push does it take">Structure</button>` : ''}
+        <button class="chip ghost" data-fit title="Back to the starting view">Reset view</button>
+      </div>
+      ${count > 1 ? `<div class="param" title="Pulls the parts apart, like an assembly manual. Parts that a slider moves also lift off the fixed base, so hidden joints show."><label><span>Explode</span><b data-val="__explode">${Math.round(explode * 100)}%</b></label>
+        <input type="range" min="0" max="1" step="0.01" value="${explode}" data-explode></div>` : ''}
+    </section>
+
+    ${dims.length ? `<section class="p3-sec p3-dims ${dimsListOpen ? '' : 'closed'}">
+      <div class="p3-sec-h"><button class="sec-toggle" data-dims-open title="${dimsListOpen ? 'Collapse' : 'Expand'} the list">${dimsListOpen ? '▾' : '▸'} Dimensions <em>${dims.length}</em></button>
+        <button class="switch ${dimsOn ? 'on' : ''}" data-dims role="switch" aria-checked="${dimsOn}" title="Show the measurements in 3D (on / off)"><i></i>${dimsOn ? 'On' : 'Off'}</button></div>
+      <div class="seg dim-filter">${[['all', `All ${dims.length}`], ['measured', `Measured ${nMeasured}`], ['missing', `FALTA ${nMissing}`]]
+        .filter(([k]) => k !== 'missing' || nMissing).map(([k, t]) => `<button class="btn ${dimFilter === k ? 'on' : ''}" data-dim-filter="${k}">${t}</button>`).join('')}</div>
+      <ul class="dim-list">${dims.map((d, i) => dimShown(d) ? `<li class="${d.kind}" data-dim-row="${i}" title="Hover: highlight it in 3D">
+        <b>${esc(dimParts(d).value)}</b><span>${esc(dimParts(d).text)}</span></li>` : '').join('')}</ul>
+    </section>` : ''}
+
+    <section class="p3-sec">
+      <div class="p3-sec-h"><span>Sliders</span>
+        <button class="link-btn" data-edit="edit-sliders" title="Add, rename or change the range of the sliders (Inspector → 3D sliders)">${params.length ? 'Edit…' : 'Add…'}</button></div>
+      ${params.map(p => `<div class="param" title="A slider of this project. Parts whose 3D placement “moves with” it slide or turn with it. Only changes the preview, not the drawing."><label><span>${esc(p.label || p.name)}</span>
+        <b data-val="${esc(p.name)}">${fmtParam(p, values[p.name])}</b></label>
+        <input type="range" min="${p.min ?? 0}" max="${p.max ?? 100}" step="${p.step ?? 1}" value="${values[p.name]}" data-param="${esc(p.name)}"></div>`).join('')}
+      ${params.length ? `<p class="note">Moves ${moving} linked part(s) — preview only.</p>` : '<p class="note">No sliders yet.</p>'}
+    </section>
     <div class="p3-structure" ${structureOn && mode === 'assembly' ? '' : 'hidden'}></div>
     ${mode === 'flat' ? `<p class="note">No part has a 3D position yet, so everything is shown flat, as on the sheet, at the material thickness.
       To assemble: group each part (select its shapes → ⌘G), then “Place in 3D…” in the Inspector — or ask Claude to place them.</p>` : ''}
@@ -461,6 +629,8 @@ panel.addEventListener('input', (e) => {
   applyParams();
   refreshStructure(250);
 });
+panel.addEventListener('pointerover', (e) => { const r = e.target.closest('[data-dim-row]'); if (r) setDimHover(+r.dataset.dimRow); });
+panel.addEventListener('pointerout', (e) => { if (e.target.closest('[data-dim-row]')) setDimHover(-1); });
 panel.addEventListener('click', (e) => {
   if (e.target.closest('[data-collapse]')) {
     panelCollapsed = !panelCollapsed;
@@ -476,6 +646,23 @@ panel.addEventListener('click', (e) => {
   if (e.target.closest('[data-fit]')) fitView();
   const see = e.target.closest('[data-see]');
   if (see) { seeThrough = !seeThrough; see.classList.toggle('on', seeThrough); applySeeThrough(); }
+  if (e.target.closest('[data-dims]')) { setDims(!dimsOn); return; }
+  if (e.target.closest('[data-dims-open]')) {
+    dimsListOpen = !dimsListOpen;
+    try { localStorage.setItem('kerf.p3DimsOpen', dimsListOpen ? '1' : '0'); } catch (_) {}
+    renderPanel(lastMode, lastCount);
+    applyDimStyle();
+    return;
+  }
+  const df = e.target.closest('[data-dim-filter]');
+  if (df) {
+    dimFilter = df.dataset.dimFilter;
+    try { localStorage.setItem('kerf.p3DimFilter', dimFilter); } catch (_) {}
+    if (!dimsOn) setDims(true);
+    renderPanel(lastMode, lastCount);
+    applyDimStyle();
+    return;
+  }
   const st = e.target.closest('[data-structure]');
   if (st) {
     structureOn = !structureOn;

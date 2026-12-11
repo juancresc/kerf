@@ -1,0 +1,64 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Cut list</title>
+<style id="base">
+  @page { size: A4 landscape; margin: 10mm; }
+  html, body { margin: 0; color: #111; font: 11pt -apple-system, system-ui, sans-serif; }
+  @media screen {
+    body { background: #e5e5e5; }
+    .bar { position: sticky; top: 0; background: #222; color: #fff; padding: 8px 16px; display: flex; gap: 12px; align-items: center; z-index: 1; }
+    .bar button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 0; background: #f59e0b; color: #111; font-weight: 600; cursor: pointer; }
+    .doc { width: 277mm; margin: 16px auto; }
+    .doc > header, .doc > table, .doc > p, .doc > section { background: #fff; }
+    .doc > header { padding: 10mm 10mm 0; } .doc > table, .doc > p { margin: 0; padding: 0 10mm; box-sizing: border-box; }
+    .doc > p:last-of-type { padding-bottom: 10mm; } .sheetpage, .shapes { margin-top: 16px; padding: 10mm; }
+  }
+  @media print { .bar { display: none; } }
+</style><style id="doc-css"></style></head>
+<body>
+<div class="bar"><button id="print">Print / Save PDF</button><span id="hint"></span></div>
+<div class="doc" id="doc">Cargando… / Loading…</div>
+<noscript>JavaScript is off.</noscript>
+<script>
+  // shows any error on the page itself, and says so if the module never starts
+  const showErr = (msg) => { const b = document.getElementById('doc'); if (b) b.textContent = 'Error: ' + msg; };
+  window.addEventListener('error', (e) => showErr((e.message || e.type) + (e.filename ? ' — ' + e.filename + ':' + e.lineno : '')), true);
+  window.addEventListener('unhandledrejection', (e) => showErr(String(e.reason && (e.reason.stack || e.reason))));
+  setTimeout(() => { if (!window.__cutlistStarted) showErr('the page script did not start (module blocked or not loaded). Open the console: ⌥⌘J'); }, 8000);
+</script>
+<script type="module">
+  window.__cutlistStarted = true;
+  document.getElementById('doc').textContent = 'Cargando el código… / Loading code…';
+  const { renderCutList, CUT_TEXT, CUT_DEFAULTS } = await import('./js/cutlist.js?v=' + Date.now());
+  const q = new URLSearchParams(location.search);
+  const lang = q.get('lang') === 'en' ? 'en' : 'es';
+  const t = CUT_TEXT[lang];
+  document.getElementById('print').textContent = t.print;
+  document.getElementById('print').onclick = () => print();
+  const api = new URLSearchParams({ tab: q.get('tab') || '', kerf: q.get('kerf') || 4, trim: q.get('trim') || 10 });
+  const box = document.getElementById('doc');
+  box.textContent = lang === 'es' ? 'Pidiendo la lista al editor…' : 'Asking the editor for the list…';
+  let r, data;
+  try {
+    r = await fetch('/api/cutlist?' + api, { signal: AbortSignal.timeout(15000) });
+    data = await r.json();
+  } catch (err) {
+    r = { ok: false };
+    data = { error: (lang === 'es' ? 'El editor no responde (¿está corriendo Kerf?). Recargá en un rato. ' : 'The editor is not answering (is Kerf running?). Reload in a moment. ') + `(${err.name})` };
+  }
+  if (!r.ok || data.error) box.textContent = data.error || 'Error';
+  else if (!data.rows.length) box.textContent = lang === 'es' ? 'No hay piezas para cortar.' : 'Nothing to cut.';
+  else {
+    const o = { lang };
+    for (const [k, dflt] of Object.entries(CUT_DEFAULTS)) {
+      if (k === 'lang' || !q.has(k)) continue;
+      o[k] = typeof dflt === 'boolean' ? q.get(k) === '1' : q.get(k);
+    }
+    const out = renderCutList(data, o);
+    document.title = out.title;
+    document.getElementById('doc').innerHTML = out.body;
+    document.querySelector('style#doc-css').textContent = out.css;
+    document.documentElement.lang = lang;
+  }
+  if (q.get('print')) setTimeout(() => print(), 300);
+</script>
+</body></html>

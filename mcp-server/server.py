@@ -85,6 +85,11 @@ INSTRUCTIONS = f"""Kerf — a CNC design editor shared with the user (they see e
 - Name the project (set_project_name); after save_document give the share link {EDITOR_URL}/?open=<file>.
 - A project made by a script (get_document_info shows "generator"): change the script and re-run it,
   not the drawing, or the next run wipes your edit. get_generator shows its stored source.
+- MEASUREMENTS IN 3D: every measurement the user gives you goes into the 3D view (set_dims3d,
+  kind "measured"). Sizes the piece itself still depends on and nobody has measured go there too,
+  kind "missing" (shown as FALTA): only those that change the furniture, never room context the
+  design doesn't use (floor-to-counter, tile height from the floor…). Never draw a cut or print a size from a guessed position: keep it
+  as a reference marked "to measure" until it's measured.
 - Never discard the user's unsaved work or close their tabs without asking."""
 try:
     from mcp.server.transport_security import TransportSecuritySettings
@@ -620,6 +625,17 @@ def set_params(params: list | str) -> str:
     return json.dumps({"params": store.doc.params})
 
 
+@tool
+def set_dims3d(dims3d: list | str) -> str:
+    """Replace the document's 3D dimensions (3D panel → Dimensions): a list of
+    {"a": [x,y,z], "b": [x,y,z], "label": "1310 pared a pared", "kind": "measured" | "design" | "missing"}
+    in world mm (X width, Y up, Z toward the viewer). "measured" = taken on site (blue), "design" = a size
+    of the design (grey), "missing" = still to be measured (red, shown as FALTA). Rule: every measurement
+    the user gave goes here; "missing" only for sizes the furniture itself still depends on."""
+    store.apply([{"op": "set_dims3d", "dims3d": parse_json(dims3d, "dims3d")}])
+    return json.dumps({"dims3d": store.doc.dims3d})
+
+
 # ── MCP: selection, editing helpers, measuring ─────────────
 
 @tool
@@ -860,6 +876,16 @@ def describe_entity(entity: str) -> str:
 
 
 @tool
+def cut_list(kerf: float = 4.0, trim: float = 10.0) -> str:
+    """The cut list for the lumber yard (panel saw), for the active document: the pieces on CNC-exported
+    layers only (no room, hardware or notes), identical sizes merged into numbered rows (length × width,
+    finished mm, qty, names, whether the yard can cut it as a plain rectangle or it has notches/holes
+    for the user to make), and a layout on the material's sheets with guillotine cuts only. kerf = saw
+    blade width, trim = factory edge trimmed off each side. The editor prints it: Export → Cut list."""
+    return json.dumps(layout.cut_list(store.doc, kerf=kerf, trim=trim))
+
+
+@tool
 def check_cnc() -> str:
     """Pre-cut checks on the active document. Reports issues with element/entity ids (pass them to
     set_selection to show the user): open contours on cut layers, holes smaller than the tool,
@@ -1078,7 +1104,7 @@ def list_layers() -> str:
 
 @tool
 def add_layer(name: str, color: str = "#000000", line_style: str = "solid", export: bool = True,
-              description: str = "", depth: float = 0) -> str:
+              description: str = "", depth: float = 0, sheets: bool = False) -> str:
     """Create a layer.
 
     Args:
@@ -1088,9 +1114,10 @@ def add_layer(name: str, color: str = "#000000", line_style: str = "solid", expo
         export: Include in CNC export (false for reference/notes layers).
         description: What the layer is for, e.g. "Pocket 6 mm deep".
         depth: Partial-depth cut from the top face in mm (pockets); 0 = through-cut.
+        sheets: This is the layer of stock sheets (each rect = one sheet; only one layer can be it).
     """
     store.apply([{"op": "add_layer", "name": name, "color": color, "line_style": line_style,
-                  "export": export, "description": description, "depth": depth or None}])
+                  "export": export, "description": description, "depth": depth or None, "sheets": sheets}])
     return list_layers()
 
 
@@ -1098,7 +1125,7 @@ def add_layer(name: str, color: str = "#000000", line_style: str = "solid", expo
 def update_layer(name: str, new_name: str = "", color: str = "", line_style: str = "",
                  visible: bool | None = None, locked: bool | None = None,
                  export: bool | None = None, description: str | None = None,
-                 depth: float | None = None) -> str:
+                 depth: float | None = None, sheets: bool | None = None) -> str:
     """Rename a layer or change its colour, line style, visibility, lock, export flag or
     description. Only the fields you pass change.
 
@@ -1112,15 +1139,17 @@ def update_layer(name: str, new_name: str = "", color: str = "", line_style: str
         export: Include in CNC export.
         description: What the layer is for.
         depth: Partial-depth cut in mm from the top face (pocket); 0 makes it a through-cut.
+        sheets: Make this THE layer of stock sheets (its rects are the sheets for export_sheets and
+            the layout checks; any other layer loses the mark), or false to unmark it.
     """
     only_visibility = visible is not None and not (new_name or color or line_style) \
-        and locked is None and export is None and description is None and depth is None
+        and locked is None and export is None and description is None and depth is None and sheets is None
     if only_visibility:
         store.apply([{"op": "set_layer_visibility", "name": name, "visible": visible}])
     else:
         store.apply([{"op": "update_layer", "name": name, "new_name": new_name or None,
                       "color": color or None, "line_style": line_style or None, "visible": visible,
-                      "locked": locked, "export": export, "description": description,
+                      "locked": locked, "export": export, "description": description, "sheets": sheets,
                       **({"depth": depth or None} if depth is not None else {})}])
     return list_layers()
 
@@ -1359,6 +1388,15 @@ async def get_generator_http(request):
 
 
 @api
+async def get_cutlist(request):
+    """cut_list for a tab (?tab=, kerf=, trim=): the pieces to order from the lumber yard and a
+    panel-saw layout on the material's sheets."""
+    q = request.query
+    f = lambda k, dflt: float(q[k]) if q.get(k) not in (None, "") else dflt
+    return web.json_response(layout.cut_list(store.get_tab(q.get("tab") or None).doc, kerf=f("kerf", 4.0), trim=f("trim", 10.0)))
+
+
+@api
 async def get_assembly(request):
     """describe_assembly for a tab (?tab=, default the active one)."""
     return web.json_response(layout.assembly_report(store.get_tab(request.query.get("tab") or None).doc))
@@ -1490,6 +1528,7 @@ def run_http_server():
     r.add_get("/api/script", get_script)
     r.add_get("/api/check", get_check)
     r.add_get("/api/assembly", get_assembly)
+    r.add_get("/api/cutlist", get_cutlist)
     r.add_post("/api/structure", post_structure)
     r.add_get("/api/generator", get_generator_http)
     r.add_static("/", WEB_DIR)

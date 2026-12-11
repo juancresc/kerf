@@ -37,6 +37,7 @@ Kerf is a CAD-style editor for CNC-cut parts: flat parts cut from sheet material
    - notes: `arrange_parts(notes=[...])` writes the cut order, hardware list and assembly/safety notes under the sheets;
    - `save_document` with a file name;
    - tell the user the share link, `<editor>/?open=<file>` (add `&view=3d` for the 3D view).
+   - for a lumber yard (no CNC, plain rectangles): `cut_list` gives the pieces to order and a panel-saw layout; the editor prints it (toolbar **Cut list** → print / save as PDF). Only measured geometry goes on it: anything estimated stays on a non-export reference layer marked "to measure".
    - for the machine: `export_sheets` writes one SVG + DXF per sheet (the SHEETS layer rects, corner at 0,0): one job per blank. Scripts that lay parts out on their own blanks draw them as rects on a SHEETS layer so this works (and check_cnc checks parts are on them). `export_parts` is for nesting software.
 
 When the user pastes a Kerf link (`…/?open=<file>`), call `open_document` with it: that switches to the tab (or opens it).
@@ -78,6 +79,8 @@ Each entity's `assembly` has these fields:
 | Rod / dowel through side panels | its circle on HARDWARE, matrix mapping the circle centre to the panel's local (depth, height) | same as the panels | [start X, 0, front Z], thickness = rod length | — |
 
 **Moving parts:** `set_params([{name: "lift", label: "Height", min: 0, max: 450, step: 37.5, unit: "mm"}])`, then add `"move": {"param": "lift", "axis": [0, 1, 0]}` to each part that slides. **Doors:** `{name: "doors", label: "Doors", min: 0, max: 100, step: 5, unit: "°"}` and on each door (and its knob) `"move": {"param": "doors", "axis": [0, 1, 0], "pivot": [hinge X, 0, door front Z]}`: axis `[0, -1, 0]` swings a door hinged on its left edge open toward the viewer, `[0, 1, 0]` one hinged on its right edge.
+
+**Measurements in 3D (rule):** every measurement the user gives goes into the 3D view. Sizes the piece itself still depends on that nobody has measured go there too, marked missing (shown as **FALTA**): only those that change the furniture, not room context the design doesn't use (the counter's or the tile's height from the floor…). Tool `set_dims3d` / op `set_dims3d {dims3d: [{a: [x,y,z], b: [x,y,z], label, kind}]}` / `Drawing.dim(a, b, label, kind)` in scripts; `kind` is `"measured"` (blue), `"design"` (grey) or `"missing"` (red, FALTA). The 3D panel's **Dimensions: On/Off** switch (and the ruler button on the 3D tool bar) shows or hides them. A position that was only guessed (from a photo) never becomes a cut or a printed size: draw it on a non-export reference layer marked "to measure".
 
 **Nested entities:** group a drawer's 5 part-entities into one "Drawer 1" entity (the `group` op accepts entity ids). Quantities (`qty`) are used by `export_parts`.
 

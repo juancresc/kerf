@@ -41,6 +41,7 @@ export function renderLayers() {
         <label class="swatch" style="background:${esc(l.color)}" title="Colour"><input type="color" value="${esc(l.color)}" data-act="color"></label>
         <span class="layer-name" data-act="name">${esc(l.name)}</span>
         ${l.export ? '' : '<span class="no-export" title="Not included in CNC export">no cut</span>'}
+        ${l.sheets ? `<span class="no-export" style="color:#475569" title="The layer of stock sheets: each rectangle is one sheet">sheets</span>` : ''}
         ${l.depth ? `<span class="no-export" style="color:#6d28d9;border-color:#d8c8f5;background:#f5f0ff" title="Partial-depth cut (pocket) from the top face">${l.depth} mm</span>` : ''}
         <svg class="style-mini" viewBox="0 0 22 10"><line x1="1" y1="5" x2="21" y2="5" stroke="${esc(l.color)}" stroke-width="2" stroke-dasharray="${esc(screenDashOf(l) || 'none')}" stroke-linecap="round"/></svg>
         <span class="layer-count">${counts[l.name] || 0}</span>
@@ -55,6 +56,7 @@ export function renderLayers() {
             ${['solid', 'dashed', 'dotted'].includes(l.line_style) ? '' : `<option selected>${esc(l.line_style)}</option>`}
           </select></div>
         <label class="row"><input type="checkbox" data-act="export" ${l.export ? 'checked' : ''}> <span class="grow">Include in CNC export</span></label>
+        <label class="row" title="Its rectangles are the stock sheets: one file per sheet (Export → per sheet), the off-sheet checks, arrange_parts draws here. Only one layer can be it."><input type="checkbox" data-act="sheets" ${l.sheets ? 'checked' : ''}> <span class="grow">Sheets layer (stock)</span></label>
         <div class="row"><span class="grow" title="Empty = cut all the way through. A number = pocket this deep from the top face.">Depth</span>
           <input type="number" class="field" style="width:80px" min="0" step="any" data-act="depth" placeholder="through" value="${l.depth ?? ''}"> mm</div>
         <div class="row">
@@ -137,6 +139,7 @@ layersBox.addEventListener('change', (e) => {
   if (act === 'style') layerOp(name, { line_style: e.target.value }, 'Line style');
   if (act === 'export') layerOp(name, { export: e.target.checked }, 'Layer export');
   if (act === 'description') layerOp(name, { description: e.target.value }, 'Layer description');
+  if (act === 'sheets') layerOp(name, { sheets: e.target.checked }, 'Sheets layer');
   if (act === 'depth') layerOp(name, { depth: e.target.value === '' ? null : +e.target.value }, 'Layer depth');
 });
 layersBox.addEventListener('focusout', () => setTimeout(() => { if (layersQueued) renderLayers(); }, 0));
@@ -366,6 +369,41 @@ function bindShapeFields(el) {
   fillColor?.addEventListener('change', () => api.ops([{ op: 'update_element', id: el.id, attrs: { fill: fillColor.value } }], 'Fill'));
 }
 
+/** Document inspector: the notes block (the "Notes" entity arrange_parts / scripts write under the sheets). */
+function notesHtml() {
+  const g = (app.doc.groups || []).find(x => x.name === 'Notes' && !x.parent);
+  if (!g) return '';
+  const lines = entityTexts(g.id);
+  return `<h3>Notes <span class="hint">(${lines.length} lines · layer ${esc(lines[0]?.layer || 'NOTES')}, never cut)</span></h3>
+    <div class="notes-box">${lines.map(t => `<div>${esc(t.text) || '&nbsp;'}</div>`).join('')}</div>
+    <div class="btn-row"><button class="btn" data-select-notes="${esc(g.id)}">Select / edit</button></div>`;
+}
+
+/** The text elements of an entity, top to bottom (the lines of a notes block). */
+function entityTexts(gid) {
+  const ids = new Set(descendants(gid));
+  return app.doc.elements.filter(e => ids.has(e.id) && e.tag === 'text')
+    .sort((a, b) => (+a.attrs.y || 0) - (+b.attrs.y || 0) || (+a.attrs.x || 0) - (+b.attrs.x || 0));
+}
+
+/** Notes textarea → ops: change the lines that changed, add new ones below (same spacing), drop the rest. */
+function saveEntityText(g, value) {
+  const texts = entityTexts(g.id), lines = value.replace(/\s+$/, '').split('\n');
+  const ops = [];
+  lines.forEach((line, i) => {
+    if (texts[i]) { if (texts[i].text !== line) ops.push({ op: 'update_element', id: texts[i].id, text: line }); return; }
+    const last = texts[texts.length - 1] || { attrs: { x: 0, y: 0, 'font-size': 15 }, layer: 'NOTES' };
+    const prev = texts[texts.length - 2];
+    const step = prev ? (+last.attrs.y - +prev.attrs.y) || 22 : 22;
+    const fs = +(last.attrs['font-size'] || 15);
+    ops.push({ op: 'add_element', tag: 'text', layer: last.layer, group: g.id, text: line,
+               attrs: { x: last.attrs.x, y: +last.attrs.y + step * (i - texts.length + 1), 'font-size': fs } });
+  });
+  const extra = texts.slice(lines.length).map(t => t.id);
+  if (extra.length) ops.push({ op: 'remove_elements', ids: extra });
+  if (ops.length) api.ops(ops, `Edit ${g.name}`);
+}
+
 function renderDocumentInfo() {
   const doc = app.doc, s = app.server;
   const m = doc.material || {};
@@ -388,6 +426,7 @@ function renderDocumentInfo() {
         <label>On disk</label><span class="val" data-gen-status><span class="muted">checking…</span></span>
       </div>
       ${doc.generator.source_lines ? '<div class="btn-row"><button class="btn" data-gen-source>View stored source</button></div>' : ''}` : ''}
+    ${notesHtml()}
     ${active ? `<h3>Active layer: ${esc(active.name)}</h3><p class="hint">${esc(active.description) || 'No description. Open the layer details (▸) to add one.'}</p>` : ''}
     <h3>CNC export</h3>
     <p class="hint">${counts.filter(([l]) => l.export).map(([l, n]) => `${esc(l.name)} (${n})`).join(', ') || 'nothing'} will be exported (hidden layers too — visibility only affects the view).
@@ -474,6 +513,10 @@ function renderDocumentInfo() {
         missing: '<span class="muted">not in the data folder (the stored copy is in the file)</span>',
         unknown: '<span class="muted">no fingerprint stored</span>',
       }[g.status] || esc(g.status);
+    });
+    inspector.querySelector('[data-select-notes]')?.addEventListener('click', (e) => {
+      selectItems([e.target.dataset.selectNotes]);
+      canvas.zoomToSelection();
     });
     inspector.querySelector('[data-gen-source]')?.addEventListener('click', async () => {
       const g = await generatorInfo(tab, doc.generator.sha256, true);
@@ -612,6 +655,9 @@ function renderGroupInspector(g, sel) {
       <label>Contains</label><span class="val">${sel.length} shapes · ${layers.map(esc).join(', ')}</span>
       <label>Bounds</label><span class="val" data-bounds="auto">${box && box.width ? `${fmt(box.width)} × ${fmt(box.height)} mm` : '—'}</span>
     </div>
+    ${sel.length && sel.every(e => e.tag === 'text') ? `<h3>Text (${entityTexts(g.id).length} lines)</h3>
+      <textarea class="notes-edit" data-g-text spellcheck="true">${esc(entityTexts(g.id).map(t => t.text).join('\n'))}</textarea>
+      <p class="hint">One line per text. Saved when you leave the box.${app.doc.generator ? ' <b>Made by a script:</b> its next run replaces this — change the script instead.' : ''}</p>` : ''}
     <h3>Contents (${contents(g).length})</h3>
     <div class="ent-contents">${contents(g).map(contentRow).join('') || '<p class="hint">Empty</p>'}</div>
     <p class="hint" style="margin-top:6px">Click a row to select it on the canvas · × takes it out of “${esc(g.name)}”.</p>
@@ -644,6 +690,7 @@ function renderGroupInspector(g, sel) {
   const upd = (fields, label) => api.ops([{ op: 'update_group', id: g.id, ...fields }], label);
   inspector.querySelector('[data-g="name"]').addEventListener('change', e => upd({ name: e.target.value }, 'Rename entity'));
   inspector.querySelector('[data-g="qty"]').addEventListener('change', e => upd({ qty: +e.target.value || 1 }, 'Quantity'));
+  inspector.querySelector('[data-g-text]')?.addEventListener('change', e => saveEntityText(g, e.target.value));
   inspector.querySelectorAll('[data-a]').forEach(inp => inp.addEventListener('change', () => {
     const next = JSON.parse(JSON.stringify(g.assembly || {}));
     const key = inp.dataset.a;

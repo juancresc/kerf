@@ -28,7 +28,7 @@ python3 data/desk/generate.py --push   # regenerate the desk and (re)open it in 
 
 ```
 mcp-server/
-  document.py  Document model: Layer (colour, line style, lock, export, description, depth),
+  document.py  Document model: Layer (colour, line style, lock, export, description, depth, sheets),
                Element (id, tag, layer, attrs, text, group), Group ("entity": name, parent, qty,
                assembly), params, material, generator (the script that made it: path, command,
                sha256, source; a record, never run). SVG read/write ("file" / "cnc"), .kerf (to/from_native).
@@ -82,6 +82,7 @@ data/          projects (*.kerf), imports (.svg/.dxf), exports/, .session.json (
 
 ### Model rules
 - **Stroke colour and line style belong to the layer** (CNC colour convention). Element attrs never carry `stroke`, `stroke-dasharray`, `data-layer`, `data-group`, `style` or `id`. Attribute names are validated (no namespaces, no `on*`).
+- A layer with **`sheets`** is THE stock-sheets layer (at most one; its rects = one sheet each, for export_sheets and the off-sheet check; arrange draws there). Found by the flag, not the name; a layer named SHEETS in older files gets the flag on load.
 - A layer with a **`depth`** is a partial-depth cut from the top face (a pocket). Without one it's a through-cut. **Only `export` decides what goes into CNC exports** (NOTES and HARDWARE don't); visibility is just a view setting.
 - **Everything loaded is validated** (`Document.sanitize`, used by `.kerf`, sessions and SVG import): layer names/colours/line styles/depths, element ids/tags/attributes, entity ids/parents/assemblies (`clean_assembly`), parameters (`clean_params`). Keep new fields going through it — file data reaches the UI.
 - **Entities** (groups) may span layers, so a part is its outline plus its holes. They nest through `parent`; the UI enters them with double-click, and Esc goes up. `qty` is used for part exports.
@@ -92,8 +93,9 @@ data/          projects (*.kerf), imports (.svg/.dxf), exports/, .session.json (
     drag and nudge use the `move` op for that reason; don't move parts with raw update_element.
   - `thickness` is the extrusion along local +Z; the top face at z = thickness is the router face, where pockets are cut.
   - `rotation` is in degrees (Euler XYZ); `position` is in world mm (X width, Y up, Z toward the viewer).
-  - optional `color`, `material {type, name, density}`, `mass` (kg, bought parts), `capacity` (kg rating of a caster/foot), and `move: {param, axis}` tied to a doc `params` slider.
+  - optional `color`, `material {type, name, density}`, `mass` (kg, bought parts), `capacity` (kg rating of a caster/foot), and `move: {param, axis}` tied to a doc `params` slider (with `pivot: [x,y,z]` the slider turns the part that many degrees about `axis` through the pivot: doors).
   - Opposite-hand parts with pockets must be drawn mirrored (see the desk's lower frame B).
+- **`dims3d`** (document): 3D dimensions `[{a, b, label, kind}]` (world mm; kind measured / design / missing = FALTA), op `set_dims3d`, tool `set_dims3d`, `Drawing.dim()`; the 3D panel's Dimensions button. Rule: every measurement the user gives goes in; FALTA only for sizes the furniture itself still depends on (not room context).
 - Older `.svgcnc` files (the format's first name) still open; saving writes `.kerf`.
 - `material` holds name, type, thickness, colour, sheet size, tool Ø, optional density (kg/m³) and notes. It supplies the default thickness and colour in 3D.
 
@@ -102,7 +104,7 @@ data/          projects (*.kerf), imports (.svg/.dxf), exports/, .session.json (
   - elements: `add_element, update_element, remove_elements, reorder_element`;
   - shapes: `add_slot, add_rounded_rect, add_outline` (new paths), `fillet, dogbone` (rebuild an element in place, same id);
   - layers: `add_layer, update_layer, set_layer_visibility, remove_layer, move_layer`;
-  - document: `set_size, set_background(_opacity), clear, replace_svg, import_svg, set_material, set_params`;
+  - document: `set_size, set_background(_opacity), clear, replace_svg, import_svg, set_material, set_params, set_dims3d`;
   - entities: `group, ungroup, update_group, set_group` (move items into an entity or out of it);
   - layout: `move {items,dx,dy}`, `transform {items,transform}`, `arrange {sheet_width,sheet_height,margin,gap,rotate,notes}`;
   - `set_title` (the project name), `set_generator` (record of the generating script; `clear` keeps it).
@@ -118,7 +120,7 @@ The compose file publishes both ports on 127.0.0.1 only. The `local_only` middle
 - **State:** `GET /api/state[?since=V&instance=I]` (long-poll).
 - **Editing:** `POST /api/ops {ops,label}` · `POST /api/undo|redo`.
 - **Files and tabs:** `POST /api/file/new|open|close|activate|revert|save|saved-local|mkdir|delete|import` (import takes `svg | dxf (base64) | project`) · `GET /api/files` · `GET /api/browse?folder=`.
-- **Exports:** `GET /api/export/{cnc|cnc-dxf|parts|sheets|file|project}`.
+- **Exports:** `GET /api/export/{cnc|cnc-dxf|parts|sheets|file|project}` · `GET /api/cutlist?tab=&kerf=&trim=` (cut list for the lumber yard: pieces on export layers, twins merged, guillotine panel-saw layout; printed by `web/cutlist.html` + `web/js/cutlist.js`, toolbar **Cut list** / Export menu).
 - **Scripts:** `GET /api/script` (kerf_script.py) · `GET /api/generator?tab=` (stored generator + source, and whether data/<path> still matches) · `GET /api/check?tab=` (check_cnc for any tab) · `GET /api/assembly?tab=` (describe_assembly) · `POST /api/structure {tab, params, loads, push_height}` (describe_structure). `add_layer` takes `exist_ok` (update instead of failing) so generators can re-run.
 - **Other:** `POST /api/selection` · `POST /api/screenshot` · `GET /api/background` · `GET /api/guide`.
 
@@ -131,11 +133,11 @@ The server also sends workflow instructions to the client (`INSTRUCTIONS` in ser
 - **Guide:** `get_guide(topic)`: workflow, layers, 3D placement recipes, CNC rules (also `GET /api/guide`, Help → Kerf guide). Keep `mcp-server/guide.md` up to date when conventions change.
 - **Shapes:** `add_slot, add_rounded_rect, add_outline, fillet_corners, add_dogbones` (exact arcs; corners by index or clicked [x, y])
 - **Elements:** `list_elements, add_element, add_svg` (many shapes at once, one undo step), `update_element, remove_element, set_element_layer, move_elements, transform_elements, duplicate, reorder, clear_document, get_svg`
-- **Entities/3D:** `list_groups, group_elements, ungroup, update_group` (name, qty, assembly), `move_to_entity`, `set_params`, `describe_assembly` (world boxes, clashes), `describe_structure` (weight, centre of mass, tip-over, shelf strength; 3D panel → Structure)
+- **Entities/3D:** `list_groups, group_elements, ungroup, update_group` (name, qty, assembly), `move_to_entity`, `set_params`, `set_dims3d`, `describe_assembly` (world boxes, clashes), `describe_structure` (weight, centre of mass, tip-over, shelf strength; 3D panel → Structure)
 - **Sheets:** `arrange_parts` (pack pieces onto sheets, SHEETS layer, notes block; 3D unchanged)
 - **Layers:** `list_layers, add_layer, update_layer, remove_layer, move_layer` (with `depth` for pockets)
 - **Measure/selection:** `measure, add_dimension, get_selection, set_selection`
-- **Import/export:** `import_dxf, export_cnc` (svg|dxf), `export_svg, export_parts, export_sheets` (one file per sheet)
+- **Import/export:** `import_dxf, export_cnc` (svg|dxf), `export_svg, export_parts, export_sheets` (one file per sheet), `cut_list` (lumber yard / panel saw)
 - **Power tools:** `apply_ops` (any ops, one call, one undo step, `"as"`/`$name` references), `find_elements` (by layer/tag/entity/area), `describe_entity` (bounds, hole sizes, layers, world box), `check_cnc` (open contours, holes smaller than the tool, duplicates, text on cut layers, parts bigger than the sheet, overlapping/too close/off-sheet parts, warnings for parts not in 3D, …)
 - Tool arguments take real JSON (objects, id lists); JSON strings and comma-separated ids still work.
 - **Preview:** `take_screenshot(view="2d"|"3d"|"3d-exploded")` (async; needs the editor open in a browser), `set_background_image, remove_background_image`

@@ -329,6 +329,7 @@ class Drawing:
                 gen = None
             self.ops.append({"op": "set_generator", "generator": gen})
         self.parts = {}                 # name → {"id": "$ref", "assembly", "points" (drawing coords)}
+        self.dims = None                # 3D dimensions (dim()); None = leave the document's as they are
         self.problems = []
         self.report = None
         self._cursor, self._far = 20.0, [0.0, 0.0]
@@ -402,6 +403,12 @@ class Drawing:
         self.parts[name] = {"id": f"${key}", "assembly": asm, "points": pts, "thickness": thickness or self.thickness}
         return f"${key}"
 
+    def dim(self, a, b, label="", kind="design"):
+        """A dimension shown in the 3D view from world point a to b (mm). kind: "measured" (taken on
+        site), "design" or "missing" (still to be measured: shown as FALTA)."""
+        self.dims = (self.dims or []) + [{"a": [float(v) for v in a], "b": [float(v) for v in b],
+                                          "label": label, "kind": kind}]
+
     def world_box(self, name):
         """(x0, y0, z0, x1, y1, z1) of a placed part in world mm, computed locally."""
         p = self.parts[name]
@@ -429,6 +436,8 @@ class Drawing:
         if self.problems:
             raise SystemExit("Checks failed:\n  " + "\n  ".join(self.problems))
         ops = list(self.ops)
+        if self.dims is not None:
+            ops.append({"op": "set_dims3d", "dims3d": self.dims})
         if not self._arranged:
             ops.insert(1, {"op": "set_size", "width": round(self._far[0] + 40), "height": round(self._far[1] + 40)})
         tab = tab or new_tab()

@@ -47,6 +47,7 @@ export const icons = {
   print: P('<path d="M7 9V3h10v6M7 17H5a2 2 0 01-2-2v-4a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2h-2"/><rect x="7" y="14" width="10" height="7"/>'),
   cube: P('<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 12l9-5M12 12v10M12 12L3 7"/>'),
   side: P('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>'),
+  cutlist: P('<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M11 5v14M11 12h10"/>'),
   measure: P('<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>'),
 };
 

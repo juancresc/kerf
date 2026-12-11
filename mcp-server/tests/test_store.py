@@ -589,3 +589,20 @@ def test_generator_is_stored_validated_and_kept_out_of_state(tmp_path):
     assert s.doc.generator is None
     s.undo()
     assert s.doc.generator == g
+
+
+def test_dims3d_validated_saved_and_undoable(store):
+    """3D dimensions: cleaned on the way in, saved in .kerf, one undo step."""
+    from document import from_native, to_native
+    store.apply([{"op": "set_dims3d", "dims3d": [
+        {"a": [0, 0, 0], "b": [1310, 0, 0], "label": "1310 pared a pared", "kind": "measured"},
+        {"a": [0, 0, 0], "b": [0, 510, 0], "label": "techo", "kind": "missing"},
+        {"a": [0, 0, 0], "b": [0, 0, 5], "label": "x", "kind": "weird"}]}])
+    d = store.doc.dims3d
+    assert [x["kind"] for x in d] == ["measured", "missing", "design"]
+    assert d[0]["b"] == [1310, 0, 0]
+    assert from_native(to_native(store.doc)).dims3d == d
+    with pytest.raises(Exception):
+        store.apply([{"op": "set_dims3d", "dims3d": [{"a": [0, 0, 0], "b": [0, 0, 0], "label": "same point"}]}])
+    store.undo()
+    assert store.doc.dims3d == []

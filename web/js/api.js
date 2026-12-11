@@ -102,16 +102,35 @@ export const api = {
   structure: (body) => request('POST', '/api/structure', { tab: app.server?.active, ...body }),
 };
 
-export async function startSync() {
+// Browsers allow only ~6 open connections per site, and every editor tab's long-poll holds one all the
+// time: with a few tabs open, other pages (the cut list) and requests wait their turn for minutes.
+// So only ONE editor tab per browser long-polls (the holder of a Web Lock) and passes each state to
+// the other tabs over a BroadcastChannel. When it closes, another tab takes the lock and goes on.
+const syncChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('kerf-sync') : null;
+
+async function pollLoop() {
   for (;;) {
     try {
       const q = app.server && instance ? `?since=${app.server.version}&instance=${instance}` : '';
       const state = await request('GET', '/api/state' + q);
       setConnected(true);
       accept(state);
+      syncChannel?.postMessage({ state });
     } catch (e) {
       setConnected(false);
+      syncChannel?.postMessage({ down: true });
       await new Promise(r => setTimeout(r, 1500));
     }
   }
+}
+
+export async function startSync() {
+  if (!syncChannel || !navigator.locks) return pollLoop();
+  syncChannel.onmessage = (e) => {
+    if (e.data?.state) { setConnected(true); accept(e.data.state); }
+    else if (e.data?.down) setConnected(false);
+  };
+  // a follower still needs a first state of its own
+  try { const state = await request('GET', '/api/state'); setConnected(true); accept(state); } catch (_) { setConnected(false); }
+  return navigator.locks.request('kerf-sync', () => pollLoop());
 }

@@ -189,3 +189,56 @@ def test_arrange_packs_the_pieces_inside_an_assembly_entity(srv):
     assert r["sheets"] == 1 and len(r["parts"]) == 4          # the parts, not one 7000-wide "Drawer"
     assert boxes(srv) == before
     assert j(srv.check_cnc())["ok"]
+
+
+def test_cut_list_merges_twins_and_packs_with_guillotine_cuts(srv):
+    """cut_list: only exported layers, identical sizes merged, notched parts flagged, panel-saw layout."""
+    import layout
+    ops = board("Door L", 0, 0, 650, 500, {"rotation": [0, 0, 0]}) + board("Door R", 700, 0, 650, 500, {"rotation": [0, 0, 0]})
+    ops += board("Base", 0, 600, 1300, 900, {"rotation": [0, 0, 0]}, holes=[(20, 620, 3)])
+    ops += [{"op": "add_layer", "name": "ROOM", "color": "#999999", "export": False},
+            {"op": "add_element", "as": "w", "tag": "rect", "layer": "ROOM", "attrs": {"x": 0, "y": 0, "width": 3000, "height": 2000}},
+            {"op": "group", "items": ["$w"], "name": "Wall"},
+            {"op": "add_element", "as": "n", "tag": "path", "layer": "CUT_OUTSIDE",
+             "attrs": {"d": "M 0 2000 L 400 2000 L 400 2100 L 300 2100 L 300 2050 L 100 2050 L 100 2100 L 0 2100 Z"}},
+            {"op": "group", "items": ["$n"], "name": "Notched"}]
+    assert "error" not in j(srv.apply_ops(ops))
+    r = layout.cut_list(srv.store.doc, kerf=4, trim=10)
+    rows = {tuple(x["names"]): x for x in r["rows"]}
+    assert ("Door L", "Door R") in rows and rows[("Door L", "Door R")]["qty"] == 2
+    assert rows[("Door L", "Door R")]["length"] == 650 and rows[("Door L", "Door R")]["width"] == 500
+    assert rows[("Base",)]["rect"] and rows[("Base",)]["holes"] == 1
+    assert not rows[("Notched",)]["rect"] and rows[("Notched",)]["length"] == 400
+    assert not any("Wall" in x["names"] for x in r["rows"])            # non-export layers are not cut
+    assert r["rows"][0]["n"] == 1 and r["rows"][0]["names"] == ["Base"]   # biggest first
+    assert len(r["sheets"]) == 1 and not r["too_big"]
+    ps = r["sheets"][0]["pieces"]
+    assert len(ps) == 4
+    doors = [p for p in ps if p["n"] == rows[("Door L", "Door R")]["n"]]
+    assert doors[0]["rotated"] == doors[1]["rotated"]                    # twins the same way round (grain)
+    for a in ps:                                                          # inside the trimmed sheet, kerf apart
+        assert a["x"] >= 10 and a["y"] >= 10 and a["x"] + a["w"] <= 2430 and a["y"] + a["h"] <= 1210
+        for b in ps:
+            if a is not b:
+                assert (a["x"] + a["w"] + 4 <= b["x"] + 1e-6 or b["x"] + b["w"] + 4 <= a["x"] + 1e-6 or
+                        a["y"] + a["h"] + 4 <= b["y"] + 1e-6 or b["y"] + b["h"] + 4 <= a["y"] + 1e-6)
+    big = layout.cut_list(srv.store.doc, sheet=(1000, 600))
+    assert rows[("Base",)]["n"] in big["too_big"]
+
+
+def test_sheets_layer_is_a_flag_not_a_name():
+    """The stock-sheets layer is marked on the layer: renaming it keeps it working; old files
+    (a layer called SHEETS, no flag) still count; only one layer holds the mark."""
+    from document import Document
+    from export import sheet_rects
+    d = Document()
+    d.add_layer("SHEETS", "#94a3b8", export=False)
+    d.add_element("rect", {"x": 0, "y": 0, "width": 100, "height": 50, "fill": "none"}, layer="SHEETS")
+    d.sanitize()
+    assert d.sheets_layer() == "SHEETS"                 # old file: found by name, then flagged
+    d.update_layer("SHEETS", new_name="Placas")
+    assert d.sheets_layer() == "Placas" and len(sheet_rects(d)) == 1
+    d.add_layer("Otra", sheets=True)
+    assert d.sheets_layer() == "Otra" and not d.layer("Placas").sheets
+    assert Document.from_json(d.to_json()).sheets_layer() == "Otra"
+    assert sheet_rects(d) == []

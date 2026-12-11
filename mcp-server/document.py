@@ -40,6 +40,7 @@ class Layer:
     export: bool = True            # included in CNC export
     description: str = ""
     depth: float | None = None     # partial-depth cut from the top face (pockets), mm; None = through
+    sheets: bool = False           # THE layer of stock sheets (its rects = one sheet each; at most one layer)
 
     def dasharray(self) -> str:
         return LINE_STYLES.get(self.line_style, self.line_style)
@@ -218,6 +219,31 @@ def clean_params(params) -> list[dict]:
     return out
 
 
+DIMS3D_MAX = 200
+
+
+def clean_dims3d(dims) -> list[dict]:
+    """3D dimensions shown in the 3D preview: [{a: [x,y,z], b: [x,y,z], label, kind}] in world mm.
+    kind: "measured" (taken on site), "design" (a size of the design) or "missing" (still to be
+    measured: shown as FALTA). Bad entries are dropped."""
+    out = []
+    for d in dims if isinstance(dims, list) else []:
+        if not isinstance(d, dict):
+            continue
+        try:
+            a, b = _numbers(d.get("a"), 3), _numbers(d.get("b"), 3)
+        except (DocError, TypeError, ValueError):
+            continue
+        if a == b:
+            continue
+        q = {"a": a, "b": b, "label": " ".join(str(d.get("label") or "").split())[:80],
+             "kind": d.get("kind") if d.get("kind") in ("measured", "design", "missing") else "design"}
+        out.append(q)
+        if len(out) >= DIMS3D_MAX:
+            break
+    return out
+
+
 GENERATOR_SOURCE_MAX = 1_000_000
 
 
@@ -272,6 +298,7 @@ class Document:
     next_id: int = 1
     groups: list[Group] = field(default_factory=list)
     params: list[dict] = field(default_factory=list)   # 3D preview sliders, e.g. desk height
+    dims3d: list[dict] = field(default_factory=list)   # 3D dimensions (clean_dims3d): measurements shown in 3D
     material: dict = field(default_factory=lambda: dict(DEFAULT_MATERIAL))
     title: str = ""                         # project name, independent of the file name
     generator: dict | None = None           # the script that made it (clean_generator), never run
@@ -468,18 +495,29 @@ class Document:
     # ── layers ─────────────────────────────────────────────
     def add_layer(self, name: str, color: str = "#000000", line_style: str = "solid",
                   export: bool = True, visible: bool = True, locked: bool = False,
-                  description: str = "", depth: float | None = None) -> Layer:
+                  description: str = "", depth: float | None = None, sheets: bool = False) -> Layer:
         validate_layer_fields(color, line_style, name)
         if self.has_layer(name):
             raise DocError(f"Layer '{name}' already exists")
         layer = Layer(name, color, line_style, visible, locked, export, (description or "")[:500], check_depth(depth))
         self.layers.append(layer)
+        if sheets or (name == "SHEETS" and not self.sheets_layer()):   # the conventional name still works
+            self._set_sheets_layer(layer)
         return layer
+
+    def _set_sheets_layer(self, layer: Layer):
+        """Only one layer holds the stock sheets: marking one unmarks the others."""
+        for l in self.layers:
+            l.sheets = l is layer
+
+    def sheets_layer(self) -> str | None:
+        """Name of the layer of stock sheets (layer.sheets), or None."""
+        return next((l.name for l in self.layers if l.sheets), None)
 
     def update_layer(self, name: str, new_name: str | None = None, color: str | None = None,
                      line_style: str | None = None, visible: bool | None = None,
                      locked: bool | None = None, export: bool | None = None,
-                     description: str | None = None, depth=...) -> Layer:
+                     description: str | None = None, depth=..., sheets: bool | None = None) -> Layer:
         layer = self.layer(name)
         validate_layer_fields(color, line_style, new_name)
         if new_name and new_name != name:
@@ -496,6 +534,9 @@ class Document:
         if export is not None: layer.export = bool(export)
         if description is not None: layer.description = description[:500]
         if depth is not ...: layer.depth = check_depth(depth)
+        if sheets is not None:
+            if sheets: self._set_sheets_layer(layer)
+            else: layer.sheets = False
         return layer
 
     def remove_layer(self, name: str, move_to: str | None = None) -> int:
@@ -538,6 +579,7 @@ class Document:
             "next_id": self.next_id,
             "groups": [asdict(g) for g in self.groups],
             "params": self.params,
+            "dims3d": self.dims3d,
             "material": self.material,
             "title": self.title,
             "generator": self.generator,
@@ -553,7 +595,7 @@ class Document:
                   elements=[Element(**{k: v for k, v in e.items() if k in el_keys}) for e in d["elements"]],
                   background=d.get("background"), next_id=d.get("next_id", 1),
                   groups=[Group(**{k: v for k, v in g.items() if k in group_keys}) for g in d.get("groups", [])],
-                  params=d.get("params", []), material=clean_material(d.get("material")),
+                  params=d.get("params", []), dims3d=d.get("dims3d", []), material=clean_material(d.get("material")),
                   title=clean_title(d.get("title")), generator=d.get("generator"))
         doc.sanitize()
         doc._fix_next_id()
@@ -582,8 +624,12 @@ class Document:
                 l.depth = check_depth(l.depth)
             except DocError:
                 l.depth = None
+            l.sheets = bool(l.sheets) and not any(x.sheets for x in layers)   # at most one
             layers.append(l)
         self.layers = layers or default_layers()
+        if not any(l.sheets for l in self.layers):       # files from before the flag: the layer called SHEETS
+            old = next((l for l in self.layers if l.name == "SHEETS"), None)
+            if old: old.sheets = True
         names = {l.name for l in self.layers}
         gids = {g.id for g in self.groups if isinstance(g.id, str) and re.fullmatch(r"g-\d+", g.id)}
         groups = []
@@ -626,6 +672,7 @@ class Document:
             if not e.id:
                 e.id = self.new_id()
         self.params = clean_params(self.params)
+        self.dims3d = clean_dims3d(self.dims3d)
         self.generator = clean_generator(self.generator)
         if self.background and not (isinstance(self.background, dict)
                                     and str(self.background.get("href", "")).startswith("data:image/")):
@@ -651,7 +698,7 @@ class Document:
         head.append(f' width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">')
         out = ["".join(head)]
         if mode == "file":
-            meta = json.dumps({"groups": [asdict(g) for g in self.groups], "params": self.params,
+            meta = json.dumps({"groups": [asdict(g) for g in self.groups], "params": self.params, "dims3d": self.dims3d,
                                "material": self.material, "title": self.title})
             out.append(f'  <metadata id="kerf" data-kerf={quoteattr(meta)}/>')
         if mode == "file" and self.background:
@@ -671,6 +718,7 @@ class Document:
                       f' data-export="{str(layer.export).lower()}" data-locked="{str(layer.locked).lower()}"'
                       f' data-description={quoteattr(layer.description)}'
                       f'{"" if layer.depth is None else f" data-depth={quoteattr(str(layer.depth))}"}'
+                      f'{" data-sheets=\"true\"" if layer.sheets else ""}'
                       f'{"" if layer.visible else " style=" + quoteattr("display:none")}')
             out.append(g + ">")
             for e in members:
@@ -717,6 +765,7 @@ class Document:
                 if g.get("data-depth"):
                     try: layer.depth = check_depth(g.get("data-depth"))
                     except DocError: pass
+                if g.get("data-sheets") == "true": layer.sheets = True
                 if "display:none" in (g.get("style") or "").replace(" ", ""): layer.visible = False
             doc.layers.append(layer)
 
@@ -743,6 +792,8 @@ class Document:
                         doc.group_by_id(group_map[g.id]).parent = group_map[g.parent]
                 if not base and isinstance(data.get("params"), list):
                     doc.params = clean_params(data["params"])
+                if not base and isinstance(data.get("dims3d"), list):
+                    doc.dims3d = clean_dims3d(data["dims3d"])
                 if not base and isinstance(data.get("material"), dict):
                     doc.material = clean_material(data["material"])
                 if not base:

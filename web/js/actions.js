@@ -396,9 +396,10 @@ export async function exportParts() {
 }
 
 export async function exportSheets() {
-  const sheets = app.doc.elements.filter(e => e.layer === 'SHEETS' && e.tag === 'rect');
+  const sl = app.doc.layers.find(l => l.sheets)?.name;
+  const sheets = app.doc.elements.filter(e => sl && e.layer === sl && e.tag === 'rect');
   if (!sheets.length) {
-    return modal({ title: 'No sheets yet', html: '<p>A file per sheet needs the stock drawn as sheets: ask Claude to arrange the parts on sheets (<code>arrange_parts</code>), or draw each sheet as a rectangle on the <b>SHEETS</b> layer. Each file then holds the parts on one sheet, with its corner at 0,0.</p>' });
+    return modal({ title: 'No sheets yet', html: '<p>A file per sheet needs the stock drawn as sheets: ask Claude to arrange the parts on sheets (<code>arrange_parts</code>), or draw each sheet as a rectangle on a layer marked <b>Sheets layer</b> (Layers panel → the layer&rsquo;s settings). Each file then holds the parts on one sheet, with its corner at 0,0.</p>' });
   }
   window.location.href = '/api/export/sheets';
   toast(`${sheets.length} sheet${sheets.length > 1 ? 's' : ''}: one SVG + DXF each, corner at 0,0 (see README.txt)`);
@@ -433,6 +434,51 @@ export async function printView() {
   const svg = docToSvg(app.doc, { background: false })
     .replace(/^<svg ([^>]*?)width="[^"]*" height="[^"]*"/, '<svg $1width="100%" height="100%"');
   return printPage(svg, { landscape: app.doc.width >= app.doc.height, title });
+}
+
+// ── Cut list for the lumber yard ────────────────────────────
+
+/** Cut list for the lumber yard: opens cutlist.html in a new tab (only the pieces to cut, laid out
+ *  for a panel saw), where it's printed or saved as PDF to send. */
+export async function printCutList() {
+  if (!app.doc) return;
+  const saved = JSON.parse(localStorage.getItem('kerf.cutlist') || '{}');
+  let opts = { lang: (navigator.language || '').startsWith('es') ? 'es' : 'en', kerf: 4, trim: 10,
+               orient: 'landscape', table: true, notes: true, plans: true, draw: 'shaped', per: 'page', ...saved };
+  const sel = (name, choices) => `<select name="${name}" class="field">${choices.map(([v, l]) =>
+    `<option value="${v}" ${opts[name] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const chk = (name, label, hint) => `<label class="chk" title="${esc(hint)}"><input type="checkbox" name="${name}" ${opts[name] ? 'checked' : ''}> ${label}</label>`;
+  const ok = await modal({
+    title: 'Cut list — print / PDF',
+    html: `<p class="muted">Only the pieces to cut (layers that export). It opens in a new tab: print it or save it as PDF from there.
+      Your choices are remembered.</p>
+      <div class="kv">
+        <label>Language / Idioma</label>${sel('lang', [['es', 'Español'], ['en', 'English']])}
+        <label>Paper</label>${sel('orient', [['landscape', 'A4 landscape'], ['portrait', 'A4 portrait']])}
+        <label>Saw kerf (mm)</label><input name="kerf" class="field" type="number" min="0" step="0.5" value="${opts.kerf}">
+        <label>Edge trim per side (mm)</label><input name="trim" class="field" type="number" min="0" step="1" value="${opts.trim}">
+      </div>
+      <h4 class="modal-sub">What goes in</h4>
+      <div class="chk-list">
+        ${chk('table', 'Table of pieces', 'Every piece with its size and quantity: what the lumber yard cuts')}
+        ${chk('notes', 'Notes column', 'Holes, pockets and notches you make yourself')}
+        ${chk('plans', 'Cutting plan of each sheet', 'One page per sheet, laid out with straight panel-saw cuts')}
+      </div>
+      <div class="kv">
+        <label>Drawings of pieces</label>${sel('draw', [['none', 'None'], ['shaped', 'Only pieces with cut-outs'], ['all', 'Every piece']])}
+        <label>Drawings layout</label>${sel('per', [['page', 'One per page'], ['compact', 'Several per page']])}
+      </div>`,
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Open cut list', value: true, kind: 'primary' }],
+    onSubmit: (f) => {
+      opts = { lang: f.lang.value, orient: f.orient.value, kerf: +f.kerf.value || 0, trim: +f.trim.value || 0,
+               table: f.table.checked, notes: f.notes.checked, plans: f.plans.checked, draw: f.draw.value, per: f.per.value };
+    },
+  });
+  if (!ok) return;
+  localStorage.setItem('kerf.cutlist', JSON.stringify(opts));
+  const q = new URLSearchParams({ tab: app.server.active });
+  for (const [k, v] of Object.entries(opts)) q.set(k, typeof v === 'boolean' ? (v ? '1' : '0') : v);
+  window.open('/cutlist.html?' + q, '_blank');
 }
 
 /** The project's name (shown on its tab, saved inside the file) — separate from the file name. */

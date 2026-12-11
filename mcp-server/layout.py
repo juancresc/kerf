@@ -236,14 +236,15 @@ def layout_issues(doc: Document, min_gap: float) -> list[dict]:
                 issues.append({"kind": "parts_too_close", "ids": [ga.id, gb.id],
                                "message": f"'{ga.name}' and '{gb.name}' are {d:.1f} mm apart: less than the "
                                           f"{min_gap:g} mm tool, the cuts would run into each other"})
-    sheets = [e for e in doc.elements if e.layer == SHEETS_LAYER and e.tag == "rect"]
+    sl = doc.sheets_layer()
+    sheets = [e for e in doc.elements if sl and e.layer == sl and e.tag == "rect"]
     if sheets:
         boxes = [bbox([s]) for s in sheets]
         for g, outers, _, b in parts:
             if not any(s[0] - 0.01 <= b[0] and s[1] - 0.01 <= b[1] and b[2] <= s[2] + 0.01 and b[3] <= s[3] + 0.01
                        for s in boxes):
                 issues.append({"kind": "off_sheet", "ids": [g.id],
-                               "message": f"'{g.name}' isn't fully on a sheet (SHEETS layer): run arrange_parts or move it"})
+                               "message": f"'{g.name}' isn't fully on a sheet (layer {sl}): run arrange_parts or move it"})
     return issues
 
 
@@ -352,21 +353,26 @@ def arrange(doc: Document, op: dict) -> dict:
         elif abs(X - b[0]) > 1e-6 or abs(Y - b[1]) > 1e-6:
             reposition(doc, [g.id], X - b[0], Y - b[1])
         report["parts"].append({"id": g.id, "name": g.name, "sheet": None if s is None else s + 1})
-    if not doc.has_layer(SHEETS_LAYER):
-        doc.add_layer(SHEETS_LAYER, SHEETS_COLOR, "dashed", export=False,
-                      description="Stock sheets drawn by arrange_parts (clamp margin inside). Never cut.")
-    doc.elements = [e for e in doc.elements if e.layer != SHEETS_LAYER]
+    SL = doc.sheets_layer()                          # the layer marked as the sheets one, whatever its name
+    if not SL:
+        SL = SHEETS_LAYER
+        if doc.has_layer(SL):
+            doc.update_layer(SL, sheets=True)
+        else:
+            doc.add_layer(SL, SHEETS_COLOR, "dashed", export=False, sheets=True,
+                          description="Stock sheets drawn by arrange_parts (clamp margin inside). Never cut.")
+    doc.elements = [e for e in doc.elements if e.layer != SL]
     doc.prune_groups()
     label = op.get("label") or f"{doc.material.get('name') or 'Sheet'}"
     for s in range(n_sheets):
         y = sheet_y(s)
         doc.add_element("rect", {"x": num(ox), "y": num(y), "width": num(W), "height": num(H), "fill": "none"},
-                        layer=SHEETS_LAYER)
+                        layer=SL)
         doc.add_element("text", {"x": num(ox), "y": num(y - 14), "font-size": 20},
-                        f"SHEET {s + 1} / {n_sheets} — {W:g} × {H:g} — {label}", SHEETS_LAYER)
+                        f"SHEET {s + 1} / {n_sheets} — {W:g} × {H:g} — {label}", SL)
     if report["too_big"]:
         doc.add_element("text", {"x": num(ox), "y": num(over_y - 14), "font-size": 20},
-                        "TOO BIG FOR THE SHEET — cut by hand or split: " + ", ".join(report["too_big"]), SHEETS_LAYER)
+                        "TOO BIG FOR THE SHEET — cut by hand or split: " + ", ".join(report["too_big"]), SL)
         bottom = over_y + over_h
     # Notes below everything: an entity called "Notes" (replaced when `notes` is given)
     notes_g = next((g for g in doc.groups if g.name == NOTES_ENTITY and not g.parent), None)
@@ -532,3 +538,122 @@ def assembly_report(doc: Document, threshold: float = 20.0) -> dict:
     clashes.sort(key=lambda c: -max(c["inside_pct"]))
     out["clashes"] = clashes[:40]
     return out
+
+
+# ── Cut list for the lumber yard (panel saw) ─────────────────────────────
+
+def _outline_info(doc: Document, gid: str):
+    """(w, h, rectangular, holes, pockets) of a piece: the size of its outline, whether that outline
+    is a plain rectangle (the yard can cut it as is) and how many holes / pockets it has."""
+    cut = cut_layers(doc)
+    depth = {l.name for l in doc.layers if l.depth}
+    els = [doc.element(i) for i in doc.descendants(gid)]
+    els = [e for e in els if e and e.layer in cut]
+    outl = [e for e in els if e.layer == "CUT_OUTSIDE"] or [e for e in els if e.layer not in depth]
+    b = bbox(outl)
+    w, h = b[2] - b[0], b[3] - b[1]
+    rect, pts = False, None
+    if len(outl) == 1:
+        sh = element_shapes(outl[0], None)
+        if len(sh) == 1 and sh[0][0] == "contour" and not any(p[2] for p in sh[0][1].pts):
+            pts = [(p[0], p[1]) for p in sh[0][1].pts]
+            area = abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]))) / 2
+            rect = abs(area - w * h) <= 0.002 * w * h
+        if sh and sh[0][0] == "contour":
+            pts = [(x - b[0], y - b[1]) for x, y in sh[0][1].points()]
+    holes = sum(1 for e in els if e not in outl and e.layer not in depth)
+    pockets = sum(1 for e in els if e.layer in depth)
+    return w, h, rect, holes, pockets, pts
+
+
+def _guillotine(items, sw, sh, kerf, order):
+    """Pack (key, w, h) items onto sw × sh sheets with guillotine cuts only (every cut goes edge to
+    edge of the piece of board it is made in, like a panel saw). Free rectangles, best short-side
+    fit, either orientation, split along the shorter leftover. Each piece takes kerf extra on its
+    right and top: the saw's width."""
+    sheets = []                                     # [{"free": [(x, y, w, h)], "pieces": [...]}]
+    too_big = []
+    turned = {}                                     # key → orientation of its first copy: twins match (grain)
+    for key, w, h in sorted(items, key=order):
+        best = None
+        for si, s in enumerate(sheets + [None]):
+            free = s["free"] if s else [(0.0, 0.0, sw, sh)]
+            for fi, (fx, fy, fw, fh) in enumerate(free):
+                for rot, (pw, ph) in ((False, (w, h)), (True, (h, w))):
+                    if pw <= fw + 1e-6 and ph <= fh + 1e-6:
+                        score = (s is None, turned.get(key, rot) != rot, min(fw - pw, fh - ph), max(fw - pw, fh - ph))
+                        if best is None or score < best[0]:
+                            best = (score, si, fi, rot, pw, ph)
+            if best and s is not None:
+                break                               # first sheet that takes it (fewest sheets)
+        if best is None:
+            too_big.append(key)
+            continue
+        _, si, fi, rot, pw, ph = best
+        turned.setdefault(key, rot)
+        if si == len(sheets):
+            sheets.append({"free": [(0.0, 0.0, sw, sh)], "pieces": []})
+        s = sheets[si]
+        fx, fy, fw, fh = s["free"].pop(fi)
+        s["pieces"].append({"key": key, "x": fx, "y": fy, "w": pw, "h": ph, "rotated": rot})
+        rw, rh = fw - pw - kerf, fh - ph - kerf     # leftovers right of / above the piece
+        if rw < rh:   # split along the shorter leftover: one long free strip stays whole
+            new = [(fx + pw + kerf, fy, rw, ph), (fx, fy + ph + kerf, fw, rh)]
+        else:
+            new = [(fx + pw + kerf, fy, rw, fh), (fx, fy + ph + kerf, pw, rh)]
+        s["free"] += [r for r in new if r[2] > 1 and r[3] > 1]
+    return sheets, too_big
+
+
+def cut_list(doc: Document, kerf: float = 4.0, trim: float = 10.0, sheet=None) -> dict:
+    """What to ask the lumber yard for: the pieces to cut (CNC-exported layers only, so the room,
+    hardware and notes are left out), identical ones merged into one row, and a layout of them on
+    the material's sheets that a panel saw can cut (guillotine cuts, kerf = blade width, trim = the
+    sheet's factory edge trimmed off all round). Sizes are finished sizes in mm, long side first.
+    A piece that isn't a plain rectangle carries its "outline" (mm, long side across, y down) so the
+    printout can dimension its notches from the edges."""
+    sw, sh = sheet or (float(doc.material.get("sheet_width") or 2440), float(doc.material.get("sheet_height") or 1220))
+    if not (kerf >= 0 and trim >= 0 and sw > 2 * trim and sh > 2 * trim):
+        raise DocError("kerf and trim must be ≥ 0 and smaller than the sheet")
+    rows, by_key, items = [], {}, []
+    for g in pieces(doc):
+        w, h, rect, holes, pockets, pts = _outline_info(doc, g.id)
+        L, A = round(max(w, h), 1), round(min(w, h), 1)
+        key = (L, A, rect)
+        if key not in by_key:
+            by_key[key] = len(rows)
+            rows.append({"n": 0, "length": L, "width": A, "rect": rect, "qty": 0, "names": [], "holes": 0, "pockets": 0})
+            if not rect and pts:   # the shape, long side across, y down as drawn: for a dimensioned sketch
+                turn = h > w
+                rows[-1]["outline"] = [[num(y), num(w - x)] if turn else [num(x), num(y)] for x, y in pts]
+        r = rows[by_key[key]]
+        q = max(1, int(g.qty or 1))
+        r["qty"] += q
+        r["names"].append(g.name + (f" ×{q}" if q > 1 else ""))
+        r["holes"] += holes * q
+        r["pockets"] += pockets * q
+        items += [(by_key[key], L, A)] * q
+    rows.sort(key=lambda r: (-r["length"] * r["width"], -r["length"]))
+    renum = {by_key[(r["length"], r["width"], r["rect"])]: i for i, r in enumerate(rows)}
+    for i, r in enumerate(rows):
+        r["n"] = i + 1
+    items = [(renum[k], L, A) for k, L, A in items]
+    uw, uh = sw - 2 * trim, sh - 2 * trim
+    best = None
+    for order in (lambda t: (-t[1] * t[2], -t[1]), lambda t: (-t[1], -t[2]), lambda t: (-t[2], -t[1])):
+        sheets, too_big = _guillotine(items, uw, uh, kerf, order)
+        last = sum(p["w"] * p["h"] for p in sheets[-1]["pieces"]) if sheets else 0
+        score = (len(too_big), len(sheets), last)             # fewest sheets, emptiest last sheet
+        if best is None or score < best[0]:
+            best = (score, sheets, too_big)
+    _, sheets, too_big = best
+    out_sheets = []
+    for s in sheets:
+        ps = [{"n": rows[p["key"]]["n"], "x": num(p["x"] + trim), "y": num(p["y"] + trim), "w": p["w"], "h": p["h"],
+               "rotated": p["rotated"]} for p in s["pieces"]]
+        used = sum(p["w"] * p["h"] for p in ps) / (sw * sh)
+        out_sheets.append({"pieces": ps, "used": round(used, 3)})
+    area = sum(r["length"] * r["width"] * r["qty"] for r in rows) / 1e6
+    return {"title": doc.title, "material": {k: doc.material.get(k) for k in ("name", "thickness", "type")},
+            "sheet": [sw, sh], "kerf": kerf, "trim": trim, "rows": rows, "sheets": out_sheets,
+            "too_big": sorted({rows[k]["n"] for k in too_big}), "area_m2": round(area, 3)}

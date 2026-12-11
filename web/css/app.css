@@ -591,3 +591,61 @@ dialog.wide { min-width: 560px; }
 .p3-structure tr.st-overloaded .st-tag { background: #f97316; }
 .p3-structure tr.st-sags .st-tag { background: #ca8a04; }
 .p3-structure tr.st-breaks td, .p3-structure tr.st-overloaded td { font-weight: 600; }
+
+/* 3D panel: sections, chips, switch, dimension list */
+.view3d-panel .p3-sec { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 8px; }
+.view3d-panel .p3-sec-h { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin-bottom: 6px; }
+.view3d-panel .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.view3d-panel .chip { font: inherit; font-size: 11.5px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border);
+  background: #fff; color: inherit; cursor: pointer; }
+.view3d-panel .chip:hover { border-color: #9aa4b2; }
+.view3d-panel .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.view3d-panel .chip.ghost { background: transparent; border-style: dashed; }
+.view3d-panel .switch { display: inline-flex; align-items: center; gap: 6px; font: 600 11px inherit; text-transform: none; letter-spacing: 0;
+  border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; }
+.view3d-panel .switch i { width: 28px; height: 16px; border-radius: 8px; background: #cbd2db; position: relative; transition: background .15s; }
+.view3d-panel .switch i::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.view3d-panel .switch.on { color: var(--accent); }
+.view3d-panel .switch.on i { background: var(--accent); }
+.view3d-panel .switch.on i::after { left: 14px; }
+.view3d-panel .dim-filter { margin-bottom: 6px; }
+.view3d-panel .dim-filter .btn { font-size: 10px; padding: 1px 6px; }
+.view3d-panel .dim-list { list-style: none; margin: 0; padding: 0; max-height: 132px; overflow-y: auto; }
+.view3d-panel .dim-list li { display: flex; gap: 6px; align-items: baseline; padding: 1px 5px; border-radius: 3px; cursor: default;
+  border-left: 2px solid #4b5563; margin-bottom: 1px; line-height: 15px; }
+.view3d-panel .dim-list li.measured { border-left-color: #1d4ed8; }
+.view3d-panel .dim-list li.missing { border-left-color: #dc2626; }
+.view3d-panel .dim-list li b { font: 600 10.5px var(--mono); min-width: 34px; }
+.view3d-panel .dim-list li.missing b { color: #dc2626; }
+.view3d-panel .dim-list li span { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view3d-panel .dim-list li.hl { background: #eef4ff; }
+
+/* labels of the 3D dimensions, positioned every frame over the canvas */
+.dim-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.dim-label { position: absolute; left: 0; top: 0; pointer-events: auto; white-space: nowrap; display: flex; align-items: baseline; gap: 4px;
+  padding: 0 3px; border-radius: 2px; background: rgba(255,255,255,.55); color: rgba(29,78,216,.85); line-height: 13px;
+  font: 9.5px -apple-system, system-ui, sans-serif; transform-origin: 50% 50%; transition: opacity .12s; }
+.dim-label b { font: 600 10px var(--mono, ui-monospace, monospace); }
+.dim-label span { display: none; color: #374151; }
+.dim-label.design { color: rgba(75,85,99,.85); }
+.dim-label.missing { color: rgba(220,38,38,.9); }
+.dim-label.hl { z-index: 2; background: rgba(255,255,255,.92); box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.dim-label.hl span, .dim-label:hover span { display: inline; }
+.dim-label.faded { opacity: .2; }
+.view3d-panel .sec-toggle { font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+.view3d-panel .sec-toggle em { font-style: normal; font-weight: 500; opacity: .7; margin-left: 2px; }
+.view3d-panel .p3-dims.closed .dim-filter, .view3d-panel .p3-dims.closed .dim-list { display: none; }
+.view3d-panel .p3-dims.closed .p3-sec-h { margin-bottom: 0; }
+
+/* modal: sub-heading and a list of checkboxes */
+.modal-sub { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+.chk-list { display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px; }
+.chk-list .chk { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+
+/* Inspector: the notes block */
+.notes-box { font-size: 11px; line-height: 1.45; max-height: 180px; overflow-y: auto; border: 1px solid var(--border);
+  border-radius: 5px; padding: 6px 8px; background: #fafbfc; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notes-box div:first-child { font-weight: 600; }
+.notes-edit { width: 100%; min-height: 160px; font: 11.5px/1.45 var(--mono); resize: vertical; box-sizing: border-box; }

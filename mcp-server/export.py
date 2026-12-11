@@ -475,10 +475,12 @@ SHEETS_LAYER = "SHEETS"
 
 
 def sheet_rects(doc: Document) -> list[tuple[float, float, float, float]]:
-    """The stock sheets: rects on the SHEETS layer (arrange_parts draws them), in drawing order."""
+    """The stock sheets: rects on the layer marked as the sheets one (layer.sheets; arrange_parts
+    draws them), in drawing order."""
     out = []
+    sl = doc.sheets_layer()
     for e in doc.elements:
-        if e.layer == SHEETS_LAYER and e.tag == "rect":
+        if sl and e.layer == sl and e.tag == "rect":
             x0, y0, x1, y1 = bbox([e])
             out.append((x0, y0, x1 - x0, y1 - y0))
     return out
@@ -490,7 +492,7 @@ def sheet_files(doc: Document) -> tuple[list[tuple[str, bytes]], list[dict]]:
     a summary per sheet (file stem, size, part names). Shapes on no sheet are listed as 'off_sheet'."""
     rects = sheet_rects(doc)
     if not rects:
-        raise DocError("No sheets: run arrange_parts, or draw the stock as rectangles on the SHEETS layer")
+        raise DocError("No sheets: run arrange_parts, or draw the stock as rectangles on a layer marked as the sheets layer")
     layers = {l.name: l for l in doc.layers}
     groups = {g.id: g for g in doc.groups}
 
