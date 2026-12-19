@@ -54,7 +54,8 @@ The layer decides the colour, the line style and whether a shape is cut. Never s
 - `ENGRAVE`: shallow marking.
 - `NOTES`: labels, dimensions and notes. Never cut; not exported.
 - `SHEETS`: the stock sheets, drawn by `arrange_parts`. Never cut; redrawn on every arrange.
-- **HARDWARE**: bought parts (dowels, rods, pins). Add it with `add_layer("HARDWARE", export=false)`. Draw each part's cross-section there so it shows in 3D. It is never cut.
+- **HARDWARE**: bought parts (dowels, rods, pins). Add it with `add_layer("HARDWARE", export=false)`. Draw each part's cross-section there so it shows in 3D. It is never cut, and never shown in the 2D drawing.
+- **3D-only layers** (`only3d`): not drawn, printed or selectable in 2D. On by default for layers named `HARDWARE…` and `AMBIENTE…` (the room); set it on any other layer that only makes sense in 3D. Put labels for such shapes on the same layer, not on NOTES. For a person next to the furniture use the 3D panel's **Person** (beside / in front, height in cm): it's only a preview, never part of the document.
 
 ## 3D placement (assembly)
 

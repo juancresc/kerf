@@ -606,3 +606,24 @@ def test_dims3d_validated_saved_and_undoable(store):
         store.apply([{"op": "set_dims3d", "dims3d": [{"a": [0, 0, 0], "b": [0, 0, 0], "label": "same point"}]}])
     store.undo()
     assert store.doc.dims3d == []
+
+
+def test_layers_only_in_3d(store):
+    """Hardware and the room default to 3D only; the flag can be changed and survives saving."""
+    from document import from_native, to_native
+    store.apply([{"op": "add_layer", "name": "HARDWARE", "export": False},
+                 {"op": "add_layer", "name": "AMBIENTE_PARED", "export": False},
+                 {"op": "add_layer", "name": "ROOM", "export": False, "only3d": True},
+                 {"op": "add_layer", "name": "HARDWARE_2D", "only3d": False}])
+    flags = lambda d: {l.name: l.only3d for l in d.layers}
+    f = flags(store.doc)
+    assert f["HARDWARE"] and f["AMBIENTE_PARED"] and f["ROOM"]
+    assert f["HARDWARE_2D"] is False and f["CUT_OUTSIDE"] is False and f["NOTES"] is False
+    store.apply([{"op": "update_layer", "name": "HARDWARE", "only3d": False}])
+    assert store.doc.layer("HARDWARE").only3d is False
+    assert flags(from_native(to_native(store.doc))) == flags(store.doc)
+    assert flags(Document.from_svg(store.doc.to_svg("file")))["HARDWARE"] is False
+    old = json.loads(to_native(store.doc))                     # a file from before the flag
+    for l in old["document"]["layers"]:
+        del l["only3d"]
+    assert flags(from_native(json.dumps(old)))["HARDWARE"] is True

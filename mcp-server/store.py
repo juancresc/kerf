@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from document import Document, DocError, to_native, from_native, clean_material, clean_title, clean_generator
+from document import ONLY_3D_NAMES, Document, DocError, to_native, from_native, clean_material, clean_title, clean_generator
 import layout
 import shapes
 
@@ -578,15 +578,17 @@ def apply_op(doc: Document, op: dict):
         if op.get("exist_ok") and doc.has_layer(op["name"]):   # scripts re-run: update it instead
             return doc.update_layer(op["name"], None, op.get("color"), op.get("line_style"), None, None,
                                     op.get("export"), op.get("description"),
-                                    op["depth"] if "depth" in op else ..., op.get("sheets")).name
+                                    op["depth"] if "depth" in op else ..., op.get("sheets"),
+                                    op.get("only3d")).name
         return doc.add_layer(op["name"], op.get("color", "#000000"), op.get("line_style", "solid"),
                              op.get("export", True), op.get("visible", True), op.get("locked", False),
-                             op.get("description", ""), op.get("depth"), bool(op.get("sheets"))).name
+                             op.get("description", ""), op.get("depth"), bool(op.get("sheets")),
+                             op.get("only3d")).name
     if kind == "update_layer":
         return doc.update_layer(op["name"], op.get("new_name"), op.get("color"), op.get("line_style"),
                                 op.get("visible"), op.get("locked"), op.get("export"),
                                 op.get("description"), op["depth"] if "depth" in op else ...,
-                                op.get("sheets")).name
+                                op.get("sheets"), op.get("only3d")).name
     if kind == "set_layer_visibility":
         return doc.update_layer(op["name"], visible=op["visible"]).name
     if kind == "remove_layer":
@@ -723,6 +725,8 @@ def fingerprint(doc: Document) -> str:
     d.pop("next_id", None)
     for l in d["layers"]:
         l.pop("visible", None)
+        if l["only3d"] == bool(ONLY_3D_NAMES.match(l["name"])):   # the default: same content as before the flag
+            del l["only3d"]
     return hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()
 
 

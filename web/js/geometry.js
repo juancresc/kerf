@@ -43,7 +43,10 @@ export function createNode(el, layer, opts) {
 const escAttr = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 const escText = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
-/** Standalone SVG string of the document (visible layers), for PNG export / screenshots / previews. */
+/** Is the layer drawn in 2D? Hidden layers aren't, nor are those only meant for the 3D preview. */
+export const drawnIn2d = (layer) => layer.visible && !layer.only3d;
+
+/** Standalone SVG string of the document (layers drawn in 2D), for PNG export / screenshots / previews. */
 export function docToSvg(doc, { background = true, ids = null, viewBox = null, pxWidth = null } = {}) {
   const vb = viewBox || [0, 0, doc.width, doc.height];
   const w = pxWidth || vb[2];
@@ -53,7 +56,7 @@ export function docToSvg(doc, { background = true, ids = null, viewBox = null, p
     out.push(`<image href="${escAttr(doc.background.href)}" x="0" y="0" width="${doc.width}" height="${doc.height}" opacity="${doc.background.opacity}" preserveAspectRatio="xMidYMid meet"/>`);
   }
   for (const layer of doc.layers) {
-    if (!layer.visible) continue;
+    if (ids ? !layer.visible : !drawnIn2d(layer)) continue;     // ids: a thumbnail of one entity
     for (const el of doc.elements) {
       if (el.layer !== layer.name || (ids && !ids.has(el.id))) continue;
       const a = Object.entries(renderAttrs(el, layer)).map(([k, v]) => `${k}="${escAttr(v)}"`).join(' ');

@@ -5,7 +5,7 @@
 
 import { app, emit, on, savePref, setSelection, elementById, itemAt, elementsOf, selectItems, selectedItems,
          setContext, descendants, groupById, ancestors } from './state.js';
-import { NS, createNode, bboxOf, unionBox, boxInside, boxTouches, slotPath } from './geometry.js';
+import { drawnIn2d, NS, createNode, bboxOf, unionBox, boxInside, boxTouches, slotPath } from './geometry.js';
 import { api } from './api.js';
 import { modal, toast } from './ui.js';
 
@@ -68,7 +68,7 @@ export function render() {
   for (const layer of doc.layers) {
     const g = document.createElementNS(NS, 'g');
     g.dataset.layer = layer.name;
-    if (!layer.visible) g.setAttribute('display', 'none');
+    if (!drawnIn2d(layer)) g.setAttribute('display', 'none');
     for (const el of doc.elements) {
       if (el.layer !== layer.name) continue;
       const node = createNode(el, layer, { screen: true });
@@ -77,7 +77,7 @@ export function render() {
       if (inContext && inContext.has(el.id)) node.classList.add('in-context');
       g.appendChild(node);
       nodes.set(el.id, node);
-      if (layer.visible && !layer.locked) {
+      if (drawnIn2d(layer) && !layer.locked) {
         const hit = createNode(el, layer, { screen: true });
         hit.dataset.id = el.id;
         hit.removeAttribute('stroke-dasharray');
@@ -392,6 +392,7 @@ function activeLayerUsable() {
   if (!layer) { toast('Choose a layer first', 'error'); return null; }
   if (layer.locked) { toast(`Layer ${layer.name} is locked`, 'error'); return null; }
   if (!layer.visible) { toast(`Layer ${layer.name} is hidden`, 'error'); return null; }
+  if (layer.only3d) { toast(`Layer ${layer.name} is only shown in 3D: pick another layer to draw on`, 'error'); return null; }
   return layer;
 }
 

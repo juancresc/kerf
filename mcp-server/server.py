@@ -1104,7 +1104,8 @@ def list_layers() -> str:
 
 @tool
 def add_layer(name: str, color: str = "#000000", line_style: str = "solid", export: bool = True,
-              description: str = "", depth: float = 0, sheets: bool = False) -> str:
+              description: str = "", depth: float = 0, sheets: bool = False,
+              only3d: bool | None = None) -> str:
     """Create a layer.
 
     Args:
@@ -1115,9 +1116,12 @@ def add_layer(name: str, color: str = "#000000", line_style: str = "solid", expo
         description: What the layer is for, e.g. "Pocket 6 mm deep".
         depth: Partial-depth cut from the top face in mm (pockets); 0 = through-cut.
         sheets: This is the layer of stock sheets (each rect = one sheet; only one layer can be it).
+        only3d: Only shown in the 3D preview, never in the 2D drawing (bought parts, the room).
+            Default: true for names starting with HARDWARE or AMBIENTE.
     """
     store.apply([{"op": "add_layer", "name": name, "color": color, "line_style": line_style,
-                  "export": export, "description": description, "depth": depth or None, "sheets": sheets}])
+                  "export": export, "description": description, "depth": depth or None, "sheets": sheets,
+                  "only3d": only3d}])
     return list_layers()
 
 
@@ -1125,7 +1129,8 @@ def add_layer(name: str, color: str = "#000000", line_style: str = "solid", expo
 def update_layer(name: str, new_name: str = "", color: str = "", line_style: str = "",
                  visible: bool | None = None, locked: bool | None = None,
                  export: bool | None = None, description: str | None = None,
-                 depth: float | None = None, sheets: bool | None = None) -> str:
+                 depth: float | None = None, sheets: bool | None = None,
+                 only3d: bool | None = None) -> str:
     """Rename a layer or change its colour, line style, visibility, lock, export flag or
     description. Only the fields you pass change.
 
@@ -1141,16 +1146,18 @@ def update_layer(name: str, new_name: str = "", color: str = "", line_style: str
         depth: Partial-depth cut in mm from the top face (pocket); 0 makes it a through-cut.
         sheets: Make this THE layer of stock sheets (its rects are the sheets for export_sheets and
             the layout checks; any other layer loses the mark), or false to unmark it.
+        only3d: Only show it in the 3D preview (true), or in the 2D drawing as well (false).
     """
     only_visibility = visible is not None and not (new_name or color or line_style) \
-        and locked is None and export is None and description is None and depth is None and sheets is None
+        and locked is None and export is None and description is None and depth is None and sheets is None \
+        and only3d is None
     if only_visibility:
         store.apply([{"op": "set_layer_visibility", "name": name, "visible": visible}])
     else:
         store.apply([{"op": "update_layer", "name": name, "new_name": new_name or None,
                       "color": color or None, "line_style": line_style or None, "visible": visible,
                       "locked": locked, "export": export, "description": description, "sheets": sheets,
-                      **({"depth": depth or None} if depth is not None else {})}])
+                      "only3d": only3d, **({"depth": depth or None} if depth is not None else {})}])
     return list_layers()
 
 

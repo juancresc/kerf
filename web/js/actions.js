@@ -562,7 +562,7 @@ export const undo = () => api.undo();
 export const redo = () => api.redo();
 
 function usableLayers() {
-  return new Set(app.doc.layers.filter(l => l.visible && !l.locked).map(l => l.name));
+  return new Set(app.doc.layers.filter(l => l.visible && !l.only3d && !l.locked).map(l => l.name));
 }
 
 function editableSelection() {

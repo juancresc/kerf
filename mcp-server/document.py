@@ -30,6 +30,9 @@ class DocError(ValueError):
     """User-facing validation error."""
 
 
+ONLY_3D_NAMES = re.compile(r"(HARDWARE|AMBIENTE)", re.I)   # names that start like this
+
+
 @dataclass
 class Layer:
     name: str
@@ -41,6 +44,11 @@ class Layer:
     description: str = ""
     depth: float | None = None     # partial-depth cut from the top face (pockets), mm; None = through
     sheets: bool = False           # THE layer of stock sheets (its rects = one sheet each; at most one layer)
+    only3d: bool | None = None     # only in the 3D preview, never in the 2D drawing; None = by name
+
+    def __post_init__(self):
+        if self.only3d is None:    # new layers and files from before the flag: hardware and the room
+            self.only3d = bool(ONLY_3D_NAMES.match(str(self.name)))
 
     def dasharray(self) -> str:
         return LINE_STYLES.get(self.line_style, self.line_style)
@@ -495,11 +503,13 @@ class Document:
     # ── layers ─────────────────────────────────────────────
     def add_layer(self, name: str, color: str = "#000000", line_style: str = "solid",
                   export: bool = True, visible: bool = True, locked: bool = False,
-                  description: str = "", depth: float | None = None, sheets: bool = False) -> Layer:
+                  description: str = "", depth: float | None = None, sheets: bool = False,
+                  only3d: bool | None = None) -> Layer:
         validate_layer_fields(color, line_style, name)
         if self.has_layer(name):
             raise DocError(f"Layer '{name}' already exists")
-        layer = Layer(name, color, line_style, visible, locked, export, (description or "")[:500], check_depth(depth))
+        layer = Layer(name, color, line_style, visible, locked, export, (description or "")[:500], check_depth(depth),
+                      only3d=only3d)
         self.layers.append(layer)
         if sheets or (name == "SHEETS" and not self.sheets_layer()):   # the conventional name still works
             self._set_sheets_layer(layer)
@@ -517,7 +527,8 @@ class Document:
     def update_layer(self, name: str, new_name: str | None = None, color: str | None = None,
                      line_style: str | None = None, visible: bool | None = None,
                      locked: bool | None = None, export: bool | None = None,
-                     description: str | None = None, depth=..., sheets: bool | None = None) -> Layer:
+                     description: str | None = None, depth=..., sheets: bool | None = None,
+                     only3d: bool | None = None) -> Layer:
         layer = self.layer(name)
         validate_layer_fields(color, line_style, new_name)
         if new_name and new_name != name:
@@ -534,6 +545,7 @@ class Document:
         if export is not None: layer.export = bool(export)
         if description is not None: layer.description = description[:500]
         if depth is not ...: layer.depth = check_depth(depth)
+        if only3d is not None: layer.only3d = bool(only3d)
         if sheets is not None:
             if sheets: self._set_sheets_layer(layer)
             else: layer.sheets = False
@@ -619,6 +631,7 @@ class Document:
             except DocError:
                 l.line_style = "solid"
             l.visible, l.locked, l.export = bool(l.visible), bool(l.locked), bool(l.export)
+            l.only3d = bool(l.only3d)
             l.description = str(l.description or "")[:500]
             try:
                 l.depth = check_depth(l.depth)
@@ -719,6 +732,7 @@ class Document:
                       f' data-description={quoteattr(layer.description)}'
                       f'{"" if layer.depth is None else f" data-depth={quoteattr(str(layer.depth))}"}'
                       f'{" data-sheets=\"true\"" if layer.sheets else ""}'
+                      f' data-only3d="{str(layer.only3d).lower()}"'
                       f'{"" if layer.visible else " style=" + quoteattr("display:none")}')
             out.append(g + ">")
             for e in members:
@@ -765,6 +779,7 @@ class Document:
                 if g.get("data-depth"):
                     try: layer.depth = check_depth(g.get("data-depth"))
                     except DocError: pass
+                if g.get("data-only3d"): layer.only3d = g.get("data-only3d") == "true"
                 if g.get("data-sheets") == "true": layer.sheets = True
                 if "display:none" in (g.get("style") or "").replace(" ", ""): layer.visible = False
             doc.layers.append(layer)

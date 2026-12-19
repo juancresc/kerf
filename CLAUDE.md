@@ -73,6 +73,8 @@ web/js/
                pockets from layers with depth), place with assembly, sliders, GLB/STL export,
                floating tool bar (arrow = rotate, hand = move, reset, print), printImage(),
                Structure overlay (POST /api/structure: CoM ball, footprint, tip edge, loads, weight table)
+  person.js    mannequin for scale in the 3D panel (Person: beside / in front, height in cm, elbow
+               height); drawn by the preview only, never in the document, the 2D view or exports
   materials.js material presets
   textures.js  procedural canvas textures by material type (grain, plywood plies on cut edges, MDF,
                brushed metal, clear acrylic), mm UVs, Textures toggle in the 3D panel
@@ -83,6 +85,7 @@ data/          projects (*.kerf), imports (.svg/.dxf), exports/, .session.json (
 ### Model rules
 - **Stroke colour and line style belong to the layer** (CNC colour convention). Element attrs never carry `stroke`, `stroke-dasharray`, `data-layer`, `data-group`, `style` or `id`. Attribute names are validated (no namespaces, no `on*`).
 - A layer with **`sheets`** is THE stock-sheets layer (at most one; its rects = one sheet each, for export_sheets and the off-sheet check; arrange draws there). Found by the flag, not the name; a layer named SHEETS in older files gets the flag on load.
+- A layer with **`only3d`** is for things that only make sense in the 3D preview (bought hardware, the room): never drawn, printed or selectable in 2D. Default by name (`HARDWARE…`, `AMBIENTE…`), also for older files. Labels of those drawings go on the same layer, not on NOTES.
 - A layer with a **`depth`** is a partial-depth cut from the top face (a pocket). Without one it's a through-cut. **Only `export` decides what goes into CNC exports** (NOTES and HARDWARE don't); visibility is just a view setting.
 - **Everything loaded is validated** (`Document.sanitize`, used by `.kerf`, sessions and SVG import): layer names/colours/line styles/depths, element ids/tags/attributes, entity ids/parents/assemblies (`clean_assembly`), parameters (`clean_params`). Keep new fields going through it — file data reaches the UI.
 - **Entities** (groups) may span layers, so a part is its outline plus its holes. They nest through `parent`; the UI enters them with double-click, and Esc goes up. `qty` is used for part exports.

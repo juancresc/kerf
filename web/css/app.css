@@ -141,7 +141,9 @@ main { display: flex; flex: 1; min-height: 0; }
   background-color: #fff;
   box-shadow: 0 1px 8px rgba(0,0,0,.15);
   cursor: crosshair; user-select: none;
+  overflow: visible;                       /* measurements and selection sizes may run past the page… */
 }
+#background, #content { clip-path: inset(0) view-box; }   /* …the drawing itself stays cut at its edge */
 #canvas.tool-select { cursor: default; }
 #canvas.tool-pan, #canvas.panning { cursor: grab; }
 #canvas.panning:active { cursor: grabbing; }
@@ -248,6 +250,14 @@ main { display: flex; flex: 1; min-height: 0; }
 .unit input { padding-right: 26px !important; }
 .fill-row { display: flex; gap: 6px; align-items: center; }
 .fill-row input[type=color] { width: 36px; height: 26px; padding: 1px; border: 1px solid var(--border); border-radius: 4px; }
+.color-picker { display: flex; flex-direction: column; gap: 4px; }
+.cp-swatches { display: flex; gap: 3px; flex-wrap: wrap; }
+.cp-sw { width: 20px; height: 20px; border: 2px solid transparent; border-radius: 4px; cursor: pointer; padding: 0; }
+.cp-sw:hover { border-color: var(--accent); }
+.cp-sw.on { border-color: var(--text); box-shadow: 0 0 0 1px var(--bg); }
+.cp-row { display: flex; gap: 6px; align-items: center; }
+.cp-native { width: 36px; height: 26px; padding: 1px; border: 1px solid var(--border); border-radius: 4px; }
+.cp-adv { font-size: 11px; }
 .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 12px; }
 
 /* Inspector sections: collapsible, remembered */
@@ -457,7 +467,7 @@ dialog:has(.connect) { max-width: min(760px, calc(100vw - 32px)); width: 760px; 
 .view3d-canvas.nav-move canvas { cursor: grab; }
 .view3d-canvas.nav-move canvas:active { cursor: grabbing; }
 .view3d-tools {
-  position: absolute; top: 12px; right: 12px; z-index: 2;
+  position: absolute; top: 50%; right: 12px; z-index: 2; transform: translateY(-50%);
   display: flex; flex-direction: column; gap: 2px; padding: 4px;
   background: var(--bar-2); border: 1px solid #111; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.25);
 }
@@ -649,3 +659,16 @@ dialog.wide { min-width: 560px; }
   border-radius: 5px; padding: 6px 8px; background: #fafbfc; white-space: pre-wrap; overflow-wrap: anywhere; }
 .notes-box div:first-child { font-weight: 600; }
 .notes-edit { width: 100%; min-height: 160px; font: 11.5px/1.45 var(--mono); resize: vertical; box-sizing: border-box; }
+
+.p3-person { align-items: center; margin-top: 6px; }
+.p3-person .unit { display: inline-block; width: 84px; margin-left: 4px; }
+
+/* ─── Mobile: hide side panel so the 3D preview fills the screen ─── */
+@media (max-width: 768px) {
+  .side { display: none; }
+  .tools { display: none; }
+  .view3d-panel { display: none; }
+  .view3d-tools { top: 12px; right: 12px; transform: none; }
+  .menubar { font-size: 12px; }
+  .tb-tabs { overflow-x: auto; }
+}

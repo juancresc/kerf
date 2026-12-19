@@ -68,7 +68,7 @@ export function setSelection(ids) {
 
 export function isEditable(el) {
   const l = layerOf(el);
-  return l && l.visible && !l.locked;
+  return l && l.visible && !l.only3d && !l.locked;
 }
 
 // ── Entities (groups) ──────────────────────────────────────

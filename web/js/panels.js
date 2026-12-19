@@ -13,6 +13,40 @@ const layersBox = document.getElementById('layers');
 const inspector = document.getElementById('inspector');
 const expanded = new Set();     // layer names with details open
 
+const SWATCH_COLORS = [
+  '#e53e3e', '#d97706', '#16a34a', '#2563eb', '#7c3aed', '#db2777',
+  '#0d9488', '#9ca3af', '#1e293b', '#000000',
+];
+
+function colorPicker(value, attrs, { label = '' } = {}) {
+  return `<div class="color-picker" data-cp>
+    <div class="cp-swatches">${SWATCH_COLORS.map(c =>
+      `<button class="cp-sw${c === value ? ' on' : ''}" style="background:${c}" data-cp-sw="${c}" title="${c}"></button>`
+    ).join('')}</div>
+    <div class="cp-row"><input type="color" value="${esc(value)}" ${attrs} class="cp-native" hidden>
+    <button class="link-btn cp-adv" data-cp-adv>Advanced…</button>${label ? `<span class="hint">${label}</span>` : ''}</div>
+  </div>`;
+}
+
+function wireColorPicker(container, onChange) {
+  container.querySelectorAll('[data-cp]').forEach(cp => {
+    const native = cp.querySelector('.cp-native');
+    cp.querySelectorAll('[data-cp-sw]').forEach(sw => sw.addEventListener('click', () => {
+      native.value = sw.dataset.cpSw;
+      cp.querySelectorAll('.cp-sw').forEach(s => s.classList.toggle('on', s === sw));
+      native.dispatchEvent(new Event('change', { bubbles: true }));
+      if (onChange) onChange(native);
+    }));
+    cp.querySelector('[data-cp-adv]')?.addEventListener('click', () => {
+      native.hidden = !native.hidden;
+      if (!native.hidden) native.click();
+    });
+    native.addEventListener('change', () => {
+      cp.querySelectorAll('.cp-sw').forEach(s => s.classList.toggle('on', s.dataset.cpSw === native.value));
+    });
+  });
+}
+
 // ── Layers ─────────────────────────────────────────────────
 
 let layersQueued = false;
@@ -36,11 +70,12 @@ export function renderLayers() {
     const open = expanded.has(l.name);
     return `<div class="layer ${l.name === app.activeLayer ? 'active' : ''} ${selLayers.has(l.name) ? 'has-selection' : ''} ${l.visible ? '' : 'hidden'}" data-layer="${esc(l.name)}" title="${esc(l.description)}">
       <div class="layer-row" title="Click to draw on this layer · double-click the name to rename">
-        <button class="icon-btn small ${l.visible ? '' : 'off'}" data-act="visible" title="${l.visible ? 'Hide' : 'Show'}">${l.visible ? icons.eye : icons.eyeOff}</button>
+        <button class="icon-btn small ${l.visible ? '' : 'off'}" data-act="visible" ${l.only3d ? 'disabled' : ''} title="${l.only3d ? 'Only shown in the 3D preview (change it in the layer details)' : l.visible ? 'Hide' : 'Show'}">${l.visible && !l.only3d ? icons.eye : icons.eyeOff}</button>
         <button class="icon-btn small ${l.locked ? '' : 'off'}" data-act="lock" title="${l.locked ? 'Unlock' : 'Lock (not selectable)'}">${l.locked ? icons.lock : icons.unlock}</button>
         <label class="swatch" style="background:${esc(l.color)}" title="Colour"><input type="color" value="${esc(l.color)}" data-act="color"></label>
         <span class="layer-name" data-act="name">${esc(l.name)}</span>
-        ${l.export ? '' : '<span class="no-export" title="Not included in CNC export">no cut</span>'}
+        ${l.export || l.only3d ? '' : '<span class="no-export" title="Not included in CNC export">no cut</span>'}
+        ${l.only3d ? '<span class="no-export" title="Only shown in the 3D preview, not in the 2D drawing">3D only</span>' : ''}
         ${l.sheets ? `<span class="no-export" style="color:#475569" title="The layer of stock sheets: each rectangle is one sheet">sheets</span>` : ''}
         ${l.depth ? `<span class="no-export" style="color:#6d28d9;border-color:#d8c8f5;background:#f5f0ff" title="Partial-depth cut (pocket) from the top face">${l.depth} mm</span>` : ''}
         <svg class="style-mini" viewBox="0 0 22 10"><line x1="1" y1="5" x2="21" y2="5" stroke="${esc(l.color)}" stroke-width="2" stroke-dasharray="${esc(screenDashOf(l) || 'none')}" stroke-linecap="round"/></svg>
@@ -56,6 +91,7 @@ export function renderLayers() {
             ${['solid', 'dashed', 'dotted'].includes(l.line_style) ? '' : `<option selected>${esc(l.line_style)}</option>`}
           </select></div>
         <label class="row"><input type="checkbox" data-act="export" ${l.export ? 'checked' : ''}> <span class="grow">Include in CNC export</span></label>
+        <label class="row" title="For things that only make sense in 3D (hardware, the room): not drawn, printed or selectable in 2D"><input type="checkbox" data-act="only3d" ${l.only3d ? 'checked' : ''}> <span class="grow">Only in 3D (not in the drawing)</span></label>
         <label class="row" title="Its rectangles are the stock sheets: one file per sheet (Export → per sheet), the off-sheet checks, arrange_parts draws here. Only one layer can be it."><input type="checkbox" data-act="sheets" ${l.sheets ? 'checked' : ''}> <span class="grow">Sheets layer (stock)</span></label>
         <div class="row"><span class="grow" title="Empty = cut all the way through. A number = pocket this deep from the top face.">Depth</span>
           <input type="number" class="field" style="width:80px" min="0" step="any" data-act="depth" placeholder="through" value="${l.depth ?? ''}"> mm</div>
@@ -139,6 +175,7 @@ layersBox.addEventListener('change', (e) => {
   if (act === 'style') layerOp(name, { line_style: e.target.value }, 'Line style');
   if (act === 'export') layerOp(name, { export: e.target.checked }, 'Layer export');
   if (act === 'description') layerOp(name, { description: e.target.value }, 'Layer description');
+  if (act === 'only3d') layerOp(name, { only3d: e.target.checked }, 'Layer only in 3D');
   if (act === 'sheets') layerOp(name, { sheets: e.target.checked }, 'Sheets layer');
   if (act === 'depth') layerOp(name, { depth: e.target.value === '' ? null : +e.target.value }, 'Layer depth');
 });
@@ -180,13 +217,14 @@ export async function addLayer() {
     title: 'New layer',
     html: `<div class="kv">
       <label>Name</label><input name="name" class="field" value="LAYER_${n}" required>
-      <label>Colour</label><input name="color" type="color" value="#8e44ad" style="width:60px;height:28px">
+      <label>Colour</label>${colorPicker('#8e44ad', 'name="color"')}
       <label>Line style</label><select name="line_style" class="field"><option>solid</option><option>dashed</option><option>dotted</option></select>
       <label>CNC export</label><label><input type="checkbox" name="export" checked> include when exporting</label>
       <label>Depth</label><input name="depth" type="number" class="field" min="0" step="any" placeholder="empty = through-cut (mm for pockets)">
       <label>Description</label><textarea name="description" class="field" placeholder="e.g. Pocket, 6 mm deep, 6 mm end mill"></textarea>
     </div>`,
     buttons: [{ label: 'Cancel', value: false }, { label: 'Create', value: true, kind: 'primary' }],
+    setup: (form) => wireColorPicker(form),
     onSubmit: (form) => {
       v = { name: form.name.value.trim(), color: form.color.value, line_style: form.line_style.value,
             export: form.export.checked, description: form.description.value.trim(),
@@ -438,7 +476,7 @@ function renderDocumentInfo() {
       <label>Material</label><input type="text" data-m="name" value="${esc(m.name)}">
       <label>Type</label><select data-m="type">${MATERIAL_TYPES.map(t => `<option ${t === m.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <label>Thickness</label><span class="unit" data-unit="mm"><input type="number" step="any" min="0.1" data-m="thickness" value="${m.thickness}"></span>
-      <label>Colour</label><div class="fill-row"><input type="color" data-m="color" value="${m.color || '#e3c592'}"><span class="hint">3D preview</span></div>
+      <label>Colour</label>${colorPicker(m.color || '#e3c592', 'data-m="color"', { label: '3D preview' })}
       <label>Sheet</label><div class="pair"><span class="unit" data-unit="mm"><input type="number" step="any" data-m="sheet_width" value="${m.sheet_width}"></span>
         <span class="unit" data-unit="mm"><input type="number" step="any" data-m="sheet_height" value="${m.sheet_height}"></span></div>
       <label>Tool Ø</label><span class="unit" data-unit="mm"><input type="number" step="any" data-m="tool_diameter" value="${m.tool_diameter}"></span>
@@ -497,6 +535,7 @@ function renderDocumentInfo() {
     const k = inp.dataset.m;
     setMat({ [k]: inp.type === 'number' ? +inp.value : inp.value });
   }));
+  wireColorPicker(inspector);
   inspector.querySelector('[data-m-preset]').addEventListener('change', (e) => {
     const p = PRESETS[+e.target.value];
     if (p) setMat({ name: p.name.replace(/ \d+.*$/, ''), type: p.type, thickness: p.thickness, color: p.color, density: '' }, 'Material preset');
@@ -671,7 +710,7 @@ function renderGroupInspector(g, sel) {
       <label>Material</label>${partMaterialSelect(a)}
       <label>Weight</label><span class="unit" data-unit="kg"><input type="number" step="any" min="0" data-a="mass" value="${a.mass ?? ''}" placeholder="auto" title="Real weight for bought parts (motors, casters, boxes). Empty = volume × material density"></span>
       <label>Rated load</label><span class="unit" data-unit="kg"><input type="number" step="any" min="0" data-a="capacity" value="${a.capacity ?? ''}" placeholder="—" title="Casters / feet: the load each one is rated for. 3D → Structure checks the weight shared between them"></span>
-      <label>Colour</label><div class="fill-row"><input type="color" data-a-color value="${esc(a.color || a.material && presetFor(a.material)?.color || app.doc.material?.color || '#e3c592')}">
+      <label>Colour</label><div class="fill-row">${colorPicker(a.color || a.material && presetFor(a.material)?.color || app.doc.material?.color || '#e3c592', 'data-a-color')}
         ${a.color ? '<button class="link-btn" data-a-color-clear title="Use the material\'s colour">reset</button>' : '<span class="hint">material\'s</span>'}</div>
     </div>
     <p class="hint" style="margin-top:6px">World: X = width, Y = up, Z = toward you. The part's outline is extruded by its thickness (empty = the material's).</p>
@@ -716,6 +755,7 @@ function renderGroupInspector(g, sel) {
   }, 'Part material'));
   inspector.querySelector('[data-a-color]')?.addEventListener('change', e => setLook(next => { next.color = e.target.value; }, 'Part colour'));
   inspector.querySelector('[data-a-color-clear]')?.addEventListener('click', () => setLook(next => { delete next.color; }, 'Part colour'));
+  wireColorPicker(inspector);
   inspector.querySelector('[data-a-clear]')?.addEventListener('click', () => upd({ assembly: null }, 'Remove from 3D'));
   inspector.querySelector('[data-a-init]')?.addEventListener('click', () => {
     // Start as a flat board lying where it is on the sheet: sheet (x, y) → world (x, 0, y)

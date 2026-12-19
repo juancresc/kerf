@@ -8,6 +8,7 @@ import { renderAttrs } from './geometry.js';
 import { esc, toast, download, icons } from './ui.js';
 import { partMaterials, faceEdgeUV } from './textures.js';
 import { api } from './api.js';
+import { buildPerson, elbowHeight } from './person.js';
 
 const host = document.getElementById('view3d-canvas');
 const panel = document.getElementById('view3d-panel');
@@ -19,7 +20,8 @@ let built = null;            // doc version the scene was built from
 const values = {};           // current param values
 let explode = 0;             // 0 = assembled … 1 = fully exploded (assembly view)
 let navMode = 'rotate';      // left-drag: 'rotate' or 'move' (pan)
-let seeThrough = false;      // semi-transparent parts to see hidden pockets, pins, joints
+let seeThrough = 0;          // 0 = solid … 1 = almost invisible parts: see hidden pockets, pins, joints
+let lastSeeThrough = 0.65;   // the amount the See-through button turns back on
 let structureOn = (() => { try { return localStorage.getItem('kerf.p3Structure') === '1'; } catch (_) { return false; } })();
 let structRoot = null;       // overlay: footprint, centre of mass, loads
 let dimsRoot = null;         // overlay: the document's 3D dimensions (doc.dims3d)
@@ -29,6 +31,11 @@ const loadsByTab = {};       // tab id → [{part (id), name, kg}] (preview only
 let textured = (() => { try { return localStorage.getItem('kerf.p3Textures') !== '0'; } catch (_) { return true; } })();
 // Realistic: image-based light, soft shadows on a floor, filmic tone mapping, no CAD edge lines
 let realistic = (() => { try { return localStorage.getItem('kerf.p3Realistic') !== '0'; } catch (_) { return true; } })();
+let envHidden = (() => { try { return localStorage.getItem('kerf.p3EnvHidden') === '1'; } catch (_) { return false; } })();
+// Mannequin for scale: where it stands ('off' | 'beside' | 'front') and how tall it is. Preview only.
+let person = { at: 'off', cm: 175 };
+try { person = { ...person, ...JSON.parse(localStorage.getItem('kerf.p3Person') || '{}') }; } catch (_) { /* private mode */ }
+let personRoot = null;
 let RoomEnvironment, lights = {}, ground, envMap;
 
 const mats = mesh => Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -36,12 +43,28 @@ const mats = mesh => Array.isArray(mesh.material) ? mesh.material : [mesh.materi
 function applySeeThrough() {
   for (const p of parts) {
     for (const m of mats(p.mesh)) {
-      m.transparent = seeThrough || !!m.transmission;     // clear acrylic stays transparent
-      m.opacity = seeThrough ? 0.35 : 1;
+      const transparent = seeThrough > 0 || !!m.transmission;   // clear acrylic stays transparent
+      if (m.transparent !== transparent) { m.transparent = transparent; m.needsUpdate = true; }
+      m.opacity = Math.max(0.05, 1 - seeThrough);           // never fully gone
       m.depthWrite = !seeThrough;
       m.envMapIntensity = 0.4;                              // room reflections: subtle, the sun shapes it
-      m.needsUpdate = true;
     }
+  }
+}
+
+function setSeeThrough(v) {
+  seeThrough = Math.max(0, Math.min(1, v));
+  if (seeThrough) lastSeeThrough = seeThrough;
+  panel.querySelector('[data-see]')?.classList.toggle('on', seeThrough > 0);
+  const val = panel.querySelector('[data-val="__see"]'), slider = panel.querySelector('[data-see-amount]');
+  if (val) val.textContent = Math.round(seeThrough * 100) + '%';
+  if (slider) slider.value = seeThrough;
+  applySeeThrough();
+}
+
+function applyEnvVisibility() {
+  for (const p of parts) {
+    if (p.mesh.userData.env) p.mesh.visible = !envHidden;
   }
 }
 
@@ -143,6 +166,8 @@ function setup() {
   scene.add(structRoot);
   dimsRoot = new THREE.Group();
   scene.add(dimsRoot);
+  personRoot = new THREE.Group();
+  scene.add(personRoot);
   applyLook();
   new ResizeObserver(resize).observe(host);
   const loop = () => {
@@ -284,6 +309,7 @@ function buildScene() {
     if (loose.size) list.push({ g: { name: 'Loose shapes' }, ids: loose, a: flatAssembly() });
   }
   const mat = doc.material || {};
+  const ambientLayers = new Set(doc.layers.filter(l => /^AMBIENTE/i.test(l.name)).map(l => l.name));
   let count = 0;
   for (const { g, ids, a } of list) {
     const pg = partGeometry(doc, ids);
@@ -314,16 +340,18 @@ function buildScene() {
     mesh.userData.gid = g.id || null;
     mesh.userData.ids = ids;
     mesh.userData.material = { mat: look, color, thickness };
+    mesh.userData.env = doc.elements.filter(e => ids.has(e.id)).some(e => ambientLayers.has(e.layer));
     partsRoot.add(mesh);
     parts.push({ mesh, base, baseQuat: mesh.quaternion.clone(), move: a.move });
     count++;
   }
+  applyEnvVisibility();
   computeExplodeDirections();
   buildDims(doc.dims3d || []);
   applyParams();
   highlightSelection();
   applySeeThrough();
-  fitStage();
+  drawPerson();
   renderPanel(mode, count);
   built = app.server.version;
   refreshStructure();
@@ -371,7 +399,48 @@ function applyParams() {
   }
   if (structRoot) structRoot.visible = !explode;
   applyDimStyle();
+  placePerson();
   fitStage();
+}
+
+// ── Person for scale ──────────────────────────────────────────
+
+const personShown = () => person.at !== 'off' && !explode && parts.length > 0 && (app.doc?.groups || []).some(g => g.assembly);
+
+/** The furniture's box as it stands now (not the room). */
+function furnitureBox() {
+  const box = new THREE.Box3();
+  const own = parts.filter(p => !p.mesh.userData.env);
+  for (const p of own.length ? own : parts) box.expandByObject(p.mesh);
+  return box;
+}
+
+function drawPerson() {
+  if (!personRoot) return;
+  personRoot.traverse(o => { o.geometry?.dispose?.(); o.material?.map?.dispose(); o.material?.dispose?.(); });
+  personRoot.clear();
+  if (person.at !== 'off') personRoot.add(buildPerson(THREE, person.cm * 10));
+  placePerson();
+  fitStage();
+}
+
+/** Beside: on the right, facing the viewer. In front: at the front edge, facing the furniture. */
+function placePerson() {
+  if (!personRoot) return;
+  personRoot.visible = personShown();
+  if (!personRoot.visible) return;
+  const box = furnitureBox(), c = box.getCenter(new THREE.Vector3()), h = person.cm * 10;
+  const front = person.at === 'front';
+  personRoot.position.set(front ? c.x : box.max.x + h * .14 + 200, box.min.y, front ? box.max.z + h * .06 + 40 : c.z);
+  personRoot.rotation.y = front ? 0 : Math.PI;
+}
+
+function setPerson(next) {
+  person = { ...person, ...next };
+  try { localStorage.setItem('kerf.p3Person', JSON.stringify(person)); } catch (_) { /* private mode */ }
+  drawPerson();
+  renderPanel(lastMode, lastCount);
+  refreshStructure();
 }
 
 // ── 3D dimensions ─────────────────────────────────────────────
@@ -461,18 +530,42 @@ function setDimHover(i) {
 dimLayer.addEventListener('pointerover', (e) => { const l = e.target.closest('[data-dim]'); if (l) setDimHover(+l.dataset.dim); });
 dimLayer.addEventListener('pointerout', (e) => { if (e.target.closest('[data-dim]')) setDimHover(-1); });
 
-/** Each frame: write each label ON its line (turned to the line's angle, just above it, kept upright).
- *  If it would cover another label, slide it along its own line. */
+/** The part of segment a–b that shows on screen ({A, B} in px), or null: cut at the camera's near
+ *  plane (an end behind the camera has no screen position) and at the edges of the w × h view. */
+function visibleSegment(a, b, w, h) {
+  const p = a.clone().applyMatrix4(camera.matrixWorldInverse), q = b.clone().applyMatrix4(camera.matrixWorldInverse);
+  const near = -camera.near;
+  if (p.z > near && q.z > near) return null;
+  if (p.z > near) p.lerp(q, (near - p.z) / (q.z - p.z));
+  else if (q.z > near) q.lerp(p, (near - q.z) / (p.z - q.z));
+  const toScreen = (v) => { v.applyMatrix4(camera.projectionMatrix); return { x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h }; };
+  const A = toScreen(p), B = toScreen(q), dx = B.x - A.x, dy = B.y - A.y;
+  let t0 = 0, t1 = 1;
+  for (const [d, room] of [[-dx, A.x], [dx, w - A.x], [-dy, A.y], [dy, h - A.y]]) {   // Liang–Barsky
+    if (Math.abs(d) < 1e-9) { if (room < 0) return null; continue; }
+    if (d < 0) t0 = Math.max(t0, room / d); else t1 = Math.min(t1, room / d);
+  }
+  if (t0 > t1) return null;
+  const at = (t) => ({ x: A.x + dx * t, y: A.y + dy * t });
+  return { A: at(t0), B: at(t1) };
+}
+
+/** Each frame: write each label ON its line (turned to the line's angle, just above it, kept upright),
+ *  on the part of the line that is in view. If it would cover another label, the panel or the tool
+ *  bar, slide it along its own line. */
 function placeDimLabels() {
   if (dimLayer.hidden || !dimItems.length) return;
   const w = host.clientWidth, h = host.clientHeight;
-  const toScreen = (p) => { const v = p.clone().project(camera); return { x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h, z: v.z }; };
+  const o = host.getBoundingClientRect();
+  const covers = [panel, bar].map(n => n.getBoundingClientRect()).filter(r => r.width)
+    .map(r => ({ x: r.x + r.width / 2 - o.x, y: r.y + r.height / 2 - o.y, w: r.width, h: r.height }));
   const placed = [];
   const items = dimItems.filter(it => it.el.style.display !== 'none');
   if (dimHover >= 0) items.sort((p, q) => (q === dimItems[dimHover]) - (p === dimItems[dimHover]));
   for (const it of items) {
-    const A = toScreen(it.a), B = toScreen(it.b);
-    if (A.z > 1 || B.z > 1) { it.el.style.visibility = 'hidden'; continue; }
+    const seg = visibleSegment(it.a, it.b, w, h);
+    if (!seg) { it.el.style.visibility = 'hidden'; continue; }
+    const { A, B } = seg;
     let ang = Math.atan2(B.y - A.y, B.x - A.x);
     if (ang > Math.PI / 2) ang -= Math.PI; else if (ang < -Math.PI / 2) ang += Math.PI;   // upright text
     const len = Math.hypot(B.x - A.x, B.y - A.y);
@@ -482,11 +575,12 @@ function placeDimLabels() {
     // axis-aligned size of the turned label, for the overlap test
     const ew = Math.abs(bw * Math.cos(ang)) + Math.abs(bh * Math.sin(ang));
     const eh = Math.abs(bw * Math.sin(ang)) + Math.abs(bh * Math.cos(ang));
-    let cx, cy;
-    for (const t of [0.5, 0.3, 0.7, 0.18, 0.82, 0.5]) {
-      cx = A.x + (B.x - A.x) * t + nx * off; cy = A.y + (B.y - A.y) * t + ny * off;
-      if (!placed.some(r => Math.abs(r.x - cx) * 2 < r.w + ew && Math.abs(r.y - cy) * 2 < r.h + eh)) break;
-    }
+    const keepIn = (v, size, max) => Math.max(size / 2, Math.min(max - size / 2, v));
+    const hits = (list, c) => list.some(r => Math.abs(r.x - c.x) * 2 < r.w + ew && Math.abs(r.y - c.y) * 2 < r.h + eh);
+    const spots = [0.5, 0.3, 0.7, 0.18, 0.82, 0.06, 0.94].map(t => ({
+      x: keepIn(A.x + (B.x - A.x) * t + nx * off, ew, w), y: keepIn(A.y + (B.y - A.y) * t + ny * off, eh, h) }));
+    const open = spots.filter(c => !hits(covers, c));
+    const { x: cx, y: cy } = open.find(c => !hits(placed, c)) || open[0] || spots[0];
     placed.push({ x: cx, y: cy, w: ew, h: eh });
     it.el.style.visibility = '';
     it.el.classList.toggle('short', len < bw * 0.8);
@@ -535,6 +629,7 @@ function fitStage() {
   if (!ground || !parts.length) return;
   const box = new THREE.Box3().setFromObject(partsRoot);
   if (box.isEmpty()) return;
+  if (personRoot?.visible) box.expandByObject(personRoot);
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
   const r = size.length() / 2 || 100;
   ground.position.set(c.x, box.min.y - 0.5, c.z);
@@ -581,9 +676,12 @@ function renderPanel(mode, count) {
         <button class="chip ${seeThrough ? 'on' : ''}" data-see title="Semi-transparent parts: see pockets, pins and joints inside">See-through</button>
         <button class="chip ${textured ? 'on' : ''}" data-tex title="Wood grain, plywood plies and finishes from the material type (off: plain colour)">Textures</button>
         <button class="chip ${realistic ? 'on' : ''}" data-real title="Realistic light: soft shadows on a floor, reflections, no outline edges (off: flat CAD look with edges)">Realistic</button>
+        ${parts.some(p => p.mesh.userData.env) ? `<button class="chip ${envHidden ? '' : 'on'}" data-env title="Show/hide the room (walls, floor, appliances) — off: just the furniture">Ambiente</button>` : ''}
         ${mode === 'assembly' ? `<button class="chip ${structureOn ? 'on' : ''}" data-structure title="Weight, centre of mass and stability: will it tip over, and how hard a push does it take">Structure</button>` : ''}
         <button class="chip ghost" data-fit title="Back to the starting view">Reset view</button>
       </div>
+      <div class="param" title="How transparent the parts are: 0% = solid"><label><span>See-through</span><b data-val="__see">${Math.round(seeThrough * 100)}%</b></label>
+        <input type="range" min="0" max="1" step="0.01" value="${seeThrough}" data-see-amount></div>
       ${count > 1 ? `<div class="param" title="Pulls the parts apart, like an assembly manual. Parts that a slider moves also lift off the fixed base, so hidden joints show."><label><span>Explode</span><b data-val="__explode">${Math.round(explode * 100)}%</b></label>
         <input type="range" min="0" max="1" step="0.01" value="${explode}" data-explode></div>` : ''}
     </section>
@@ -595,6 +693,14 @@ function renderPanel(mode, count) {
         .filter(([k]) => k !== 'missing' || nMissing).map(([k, t]) => `<button class="btn ${dimFilter === k ? 'on' : ''}" data-dim-filter="${k}">${t}</button>`).join('')}</div>
       <ul class="dim-list">${dims.map((d, i) => dimShown(d) ? `<li class="${d.kind}" data-dim-row="${i}" title="Hover: highlight it in 3D">
         <b>${esc(dimParts(d).value)}</b><span>${esc(dimParts(d).text)}</span></li>` : '').join('')}</ul>
+    </section>` : ''}
+
+    ${mode === 'assembly' ? `<section class="p3-sec">
+      <div class="p3-sec-h"><span title="A mannequin for scale. Only in this 3D view: never in the drawing or the exports.">Person</span></div>
+      <div class="seg">${[['off', 'Off'], ['beside', 'Beside'], ['front', 'In front']].map(([k, t]) =>
+        `<button class="btn ${person.at === k ? 'on' : ''}" data-person="${k}">${t}</button>`).join('')}</div>
+      ${person.at === 'off' ? '' : `<div class="p3-line p3-person"><label>Height <span class="unit" data-unit="cm"><input type="number" class="field" min="80" max="220" step="1" value="${person.cm}" data-person-cm></span></label>
+        <span title="Estimated from the height, shoes on. A desk to type at standing should be about this high.">elbow ≈ <b>${elbowHeight(person.cm * 10)} mm</b></span></div>`}
     </section>` : ''}
 
     <section class="p3-sec">
@@ -621,6 +727,7 @@ panel.addEventListener('input', (e) => {
     panel.querySelector('[data-val="__explode"]').textContent = Math.round(explode * 100) + '%';
     return;
   }
+  if (e.target.dataset.seeAmount !== undefined) { setSeeThrough(+e.target.value); return; }
   const name = e.target.dataset.param;
   if (!name) return;
   values[name] = +e.target.value;
@@ -628,6 +735,10 @@ panel.addEventListener('input', (e) => {
   panel.querySelector(`[data-val="${CSS.escape(name)}"]`).textContent = fmtParam(p, values[name]);
   applyParams();
   refreshStructure(250);
+});
+panel.addEventListener('change', (e) => {
+  if (e.target.dataset.personCm === undefined) return;
+  setPerson({ cm: Math.max(80, Math.min(220, Math.round(+e.target.value) || 175)) });
 });
 panel.addEventListener('pointerover', (e) => { const r = e.target.closest('[data-dim-row]'); if (r) setDimHover(+r.dataset.dimRow); });
 panel.addEventListener('pointerout', (e) => { if (e.target.closest('[data-dim-row]')) setDimHover(-1); });
@@ -644,8 +755,10 @@ panel.addEventListener('click', (e) => {
   const ed = e.target.closest('[data-edit]')?.dataset.edit;
   if (ed) { document.dispatchEvent(new Event(ed)); return; }
   if (e.target.closest('[data-fit]')) fitView();
+  const who = e.target.closest('[data-person]');
+  if (who) { setPerson({ at: who.dataset.person }); fitView(); return; }
   const see = e.target.closest('[data-see]');
-  if (see) { seeThrough = !seeThrough; see.classList.toggle('on', seeThrough); applySeeThrough(); }
+  if (see) setSeeThrough(seeThrough ? 0 : lastSeeThrough);
   if (e.target.closest('[data-dims]')) { setDims(!dimsOn); return; }
   if (e.target.closest('[data-dims-open]')) {
     dimsListOpen = !dimsListOpen;
@@ -696,12 +809,28 @@ panel.addEventListener('click', (e) => {
     applySeeThrough();
     highlightSelection();
   }
+  const env = e.target.closest('[data-env]');
+  if (env) {
+    envHidden = !envHidden;
+    env.classList.toggle('on', !envHidden);
+    try { localStorage.setItem('kerf.p3EnvHidden', envHidden ? '1' : '0'); } catch (_) {}
+    applyEnvVisibility();
+    fitView();
+  }
 
 });
 
 function fitView() {
-  const box = new THREE.Box3().setFromObject(partsRoot);
+  const box = new THREE.Box3();
+  if (envHidden) {
+    for (const p of parts) if (!p.mesh.userData.env && p.mesh.visible) box.expandByObject(p.mesh);
+  } else {
+    box.setFromObject(partsRoot);
+    // dimensions can stick out past the parts: keep them in the starting view too
+    if (dimsOn && !explode && !box.isEmpty()) for (const it of dimItems) if (dimShown(it.d)) box.expandByPoint(it.a).expandByPoint(it.b);
+  }
   if (box.isEmpty()) return;
+  if (personRoot?.visible) box.expandByObject(personRoot);
   const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
   const r = size.length() / 2;
   const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.9;
