@@ -2,6 +2,12 @@
 
 A browser CAD-style editor for CNC cut drawings (1 unit = 1 mm) with an MCP server, so Claude can draw, edit and preview the same documents live with you.
 
+![Kerf showing a plywood bench assembled in 3D](screenshots/3d.png)
+
+The same bench as a cut sheet, ready for the CNC:
+
+![Kerf showing the bench's parts laid out on one plywood sheet](screenshots/2d.png)
+
 [Demo](https://youtu.be/_wV0kU_m0hc)
 
 - **Projects** (`.kerf`) keep everything: project name, layers, parts (entities), 3D placements, parameters, material & stock. Several open at once in tabs (each with a 2D and a 3D view).
