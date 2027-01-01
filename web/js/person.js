@@ -35,6 +35,13 @@ function heightNote(THREE, height) {
   return note;
 }
 
+const OPACITY = 0.45;          // always see-through, so it never hides the furniture
+
+/** Fade the person with the parts: see = 0 (solid parts) … 1 (almost invisible). The height note stays solid. */
+export function fadePerson(root, see = 0) {
+  root.traverse(o => { if (o.isMesh && o.material.colorWrite) o.material.opacity = Math.max(0.08, Math.min(OPACITY, 1 - see)); });
+}
+
 /** Group with its feet on y = 0 at the origin, looking toward −Z, elbows bent 90° (mm). */
 export function buildPerson(THREE, height) {
   const root = new THREE.Group();
@@ -44,9 +51,16 @@ export function buildPerson(THREE, height) {
   const shirt = new THREE.MeshStandardMaterial({ color: '#7d93a8', roughness: .95 });
   const trousers = new THREE.MeshStandardMaterial({ color: '#4b5563', roughness: .95 });
   const shoe = new THREE.MeshStandardMaterial({ color: '#2b2f36', roughness: .8 });
+  const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
   const add = (geo, mat) => {
     const m = new THREE.Mesh(geo, mat);
-    m.castShadow = m.receiveShadow = true;
+    // Drawn after the furniture. A first pass only fills the depth buffer, so the nearest surface
+    // shows and the joints inside (capsules overlapping) don't.
+    mat.transparent = true;
+    m.renderOrder = 6;
+    const depth = new THREE.Mesh(geo, depthOnly);
+    depth.renderOrder = 5;
+    m.add(depth);
     root.add(m);
     return m;
   };
@@ -82,5 +96,6 @@ export function buildPerson(THREE, height) {
   const note = heightNote(THREE, h);
   note.position.set(0, y(1) + h * .05, 0);
   root.add(note);
+  fadePerson(root);
   return root;
 }

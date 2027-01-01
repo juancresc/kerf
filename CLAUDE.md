@@ -75,6 +75,7 @@ web/js/
                Structure overlay (POST /api/structure: CoM ball, footprint, tip edge, loads, weight table)
   person.js    mannequin for scale in the 3D panel (Person: beside / in front, height in cm, elbow
                height); drawn by the preview only, never in the document, the 2D view or exports
+  pointers.js  flags and zone boxes in the 3D view set by point_at_3d (sprites, so screenshots have them)
   materials.js material presets
   textures.js  procedural canvas textures by material type (grain, plywood plies on cut edges, MDF,
                brushed metal, clear acrylic), mm UVs, Textures toggle in the 3D panel
@@ -125,7 +126,7 @@ The compose file publishes both ports on 127.0.0.1 only. The `local_only` middle
 - **Files and tabs:** `POST /api/file/new|open|close|activate|revert|save|saved-local|mkdir|delete|import` (import takes `svg | dxf (base64) | project`) · `GET /api/files` · `GET /api/browse?folder=`.
 - **Exports:** `GET /api/export/{cnc|cnc-dxf|parts|sheets|file|project}` · `GET /api/cutlist?tab=&kerf=&trim=` (cut list for the lumber yard: pieces on export layers, twins merged, guillotine panel-saw layout; printed by `web/cutlist.html` + `web/js/cutlist.js`, toolbar **Cut list** / Export menu).
 - **Scripts:** `GET /api/script` (kerf_script.py) · `GET /api/generator?tab=` (stored generator + source, and whether data/<path> still matches) · `GET /api/check?tab=` (check_cnc for any tab) · `GET /api/assembly?tab=` (describe_assembly) · `POST /api/structure {tab, params, loads, push_height}` (describe_structure). `add_layer` takes `exist_ok` (update instead of failing) so generators can re-run.
-- **Other:** `POST /api/selection` · `POST /api/screenshot` · `GET /api/background` · `GET /api/guide`.
+- **Other:** `POST /api/pointers {tab?, pointers, view}` (flags in 3D) · `POST /api/selection` · `POST /api/screenshot` · `GET /api/background` · `GET /api/guide`.
 
 ## MCP tools (server `kerf`, SSE on :8766)
 
@@ -139,7 +140,7 @@ The server also sends workflow instructions to the client (`INSTRUCTIONS` in ser
 - **Entities/3D:** `list_groups, group_elements, ungroup, update_group` (name, qty, assembly), `move_to_entity`, `set_params`, `set_dims3d`, `describe_assembly` (world boxes, clashes), `describe_structure` (weight, centre of mass, tip-over, shelf strength; 3D panel → Structure)
 - **Sheets:** `arrange_parts` (pack pieces onto sheets, SHEETS layer, notes block; 3D unchanged)
 - **Layers:** `list_layers, add_layer, update_layer, remove_layer, move_layer` (with `depth` for pockets)
-- **Measure/selection:** `measure, add_dimension, get_selection, set_selection`
+- **Measure/selection:** `measure, add_dimension, get_selection, set_selection, point_at_3d` (flags and zone boxes in the 3D view to show the user a place; per-tab view state, never saved)
 - **Import/export:** `import_dxf, export_cnc` (svg|dxf), `export_svg, export_parts, export_sheets` (one file per sheet), `cut_list` (lumber yard / panel saw)
 - **Power tools:** `apply_ops` (any ops, one call, one undo step, `"as"`/`$name` references), `find_elements` (by layer/tag/entity/area), `describe_entity` (bounds, hole sizes, layers, world box), `check_cnc` (open contours, holes smaller than the tool, duplicates, text on cut layers, parts bigger than the sheet, overlapping/too close/off-sheet parts, warnings for parts not in 3D, …)
 - Tool arguments take real JSON (objects, id lists); JSON strings and comma-separated ids still work.

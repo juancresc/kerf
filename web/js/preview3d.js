@@ -8,7 +8,8 @@ import { renderAttrs } from './geometry.js';
 import { esc, toast, download, icons } from './ui.js';
 import { partMaterials, faceEdgeUV } from './textures.js';
 import { api } from './api.js';
-import { buildPerson, elbowHeight } from './person.js';
+import { buildPerson, elbowHeight, fadePerson } from './person.js';
+import { Pointers } from './pointers.js';
 
 const host = document.getElementById('view3d-canvas');
 const panel = document.getElementById('view3d-panel');
@@ -36,6 +37,8 @@ let envHidden = (() => { try { return localStorage.getItem('kerf.p3EnvHidden') =
 let person = { at: 'off', cm: 175 };
 try { person = { ...person, ...JSON.parse(localStorage.getItem('kerf.p3Person') || '{}') }; } catch (_) { /* private mode */ }
 let personRoot = null;
+let pointers = null;         // flags Claude put in the 3D view (point_at_3d); see pointers.js
+let pointersKey = null;
 let RoomEnvironment, lights = {}, ground, envMap;
 
 const mats = mesh => Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -59,6 +62,7 @@ function setSeeThrough(v) {
   const val = panel.querySelector('[data-val="__see"]'), slider = panel.querySelector('[data-see-amount]');
   if (val) val.textContent = Math.round(seeThrough * 100) + '%';
   if (slider) slider.value = seeThrough;
+  if (personRoot) fadePerson(personRoot, seeThrough);
   applySeeThrough();
 }
 
@@ -168,11 +172,13 @@ function setup() {
   scene.add(dimsRoot);
   personRoot = new THREE.Group();
   scene.add(personRoot);
+  pointers = new Pointers(THREE);
+  scene.add(pointers.root);
   applyLook();
   new ResizeObserver(resize).observe(host);
   const loop = () => {
     requestAnimationFrame(loop);
-    if (!document.getElementById('view3d').hidden) { controls.update(); renderer.render(scene, camera); placeDimLabels(); }
+    if (!document.getElementById('view3d').hidden) { controls.update(); pointers.update(camera, host.clientWidth, host.clientHeight); renderer.render(scene, camera); placeDimLabels(); }
   };
   loop();
 }
@@ -292,7 +298,7 @@ function buildScene() {
   const doc = app.doc;
   const key = contentKey(doc);
   built = app.server.version;
-  if (key === builtKey && parts.length) { highlightSelection(); return; }
+  if (key === builtKey && parts.length) { highlightSelection(); syncPointers(); return; }
   builtKey = key;
   parts = [];
   disposeParts();
@@ -352,6 +358,7 @@ function buildScene() {
   highlightSelection();
   applySeeThrough();
   drawPerson();
+  syncPointers(true);
   renderPanel(mode, count);
   built = app.server.version;
   refreshStructure();
@@ -429,6 +436,7 @@ function placePerson() {
   if (!personRoot) return;
   personRoot.visible = personShown();
   if (!personRoot.visible) return;
+  fadePerson(personRoot, seeThrough);
   const box = furnitureBox(), c = box.getCenter(new THREE.Vector3()), h = person.cm * 10;
   const front = person.at === 'front';
   personRoot.position.set(front ? c.x : box.max.x + h * .14 + 200, box.min.y, front ? box.max.z + h * .06 + 40 : c.z);
@@ -686,6 +694,11 @@ function renderPanel(mode, count) {
         <input type="range" min="0" max="1" step="0.01" value="${explode}" data-explode></div>` : ''}
     </section>
 
+    ${app.server.pointers?.items?.length ? `<section class="p3-sec">
+      <div class="p3-sec-h"><span title="Marks Claude put here to show you something. Not part of the project.">Pointers <em>${app.server.pointers.items.length}</em></span>
+        <span>${app.server.pointers.view ? '<button class="link-btn" data-pointers-view title="Back to the view that shows them">Show</button> · ' : ''}<button class="link-btn" data-pointers-clear>Clear</button></span></div>
+    </section>` : ''}
+
     ${dims.length ? `<section class="p3-sec p3-dims ${dimsListOpen ? '' : 'closed'}">
       <div class="p3-sec-h"><button class="sec-toggle" data-dims-open title="${dimsListOpen ? 'Collapse' : 'Expand'} the list">${dimsListOpen ? '▾' : '▸'} Dimensions <em>${dims.length}</em></button>
         <button class="switch ${dimsOn ? 'on' : ''}" data-dims role="switch" aria-checked="${dimsOn}" title="Show the measurements in 3D (on / off)"><i></i>${dimsOn ? 'On' : 'Off'}</button></div>
@@ -755,6 +768,13 @@ panel.addEventListener('click', (e) => {
   const ed = e.target.closest('[data-edit]')?.dataset.edit;
   if (ed) { document.dispatchEvent(new Event(ed)); return; }
   if (e.target.closest('[data-fit]')) fitView();
+  if (e.target.closest('[data-pointers-view]')) { showPointers(); return; }
+  if (e.target.closest('[data-pointers-clear]')) {
+    setExplode(0); setSeeThrough(0);
+    fetch('/api/pointers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tab: app.server.active, pointers: [] }) }).catch(() => toast('Could not clear the pointers', 'error'));
+    return;
+  }
   const who = e.target.closest('[data-person]');
   if (who) { setPerson({ at: who.dataset.person }); fitView(); return; }
   const see = e.target.closest('[data-see]');
@@ -841,6 +861,43 @@ function fitView() {
   controls.update();
 }
 
+// ── Pointers (point_at_3d) ─────────────────────────────────
+
+function syncPointers(rebuild = false) {
+  const data = app.server.pointers, key = `${app.server.active}:${data?.seq}:${data?.items?.length}`;
+  if (!rebuild && key === pointersKey) return;
+  pointersKey = key;
+  pointers.build(data, parts);
+  if (!rebuild) renderPanel(lastMode, lastCount);
+}
+
+/** Put the camera (and explode / see-through) where the pointers ask; false when they don't. */
+function pointerView() {
+  const v = app.server?.pointers?.items?.length ? app.server.pointers.view : null;
+  if (!v || !parts.length) return false;
+  setExplode(v.explode);
+  setSeeThrough(v.see_through);
+  if (!v.from && !v.target && !v.distance) return true;
+  pointers.update(camera, host.clientWidth || 1600, host.clientHeight || 1000);
+  const box = new THREE.Box3();
+  for (const it of pointers.items) box.expandByPoint(it.at);
+  const target = v.target ? new THREE.Vector3(...v.target) : box.getCenter(new THREE.Vector3());
+  const dir = v.from ? new THREE.Vector3(...v.from) : camera.position.clone().sub(controls.target);
+  const dist = v.distance || Math.max(300, box.getSize(new THREE.Vector3()).length() * 2.5);
+  camera.position.copy(target).addScaledVector(dir.normalize(), dist);
+  camera.near = Math.min(camera.near, dist / 100);
+  camera.updateProjectionMatrix();
+  controls.target.copy(target);
+  controls.update();
+  return true;
+}
+
+/** Claude pointed at something: show it (main.js has switched to the 3D view). */
+export async function showPointers() {
+  await show();
+  if (renderer && pointerView()) renderPanel(lastMode, lastCount);
+}
+
 // ── Public ─────────────────────────────────────────────────
 
 export async function show() {
@@ -874,8 +931,10 @@ export async function capture(width = 1600, height = 1000, explodeOverride = nul
   const saved = explode;
   if (explodeOverride !== null) setExplode(explodeOverride);
   const view = { pos: camera.position.clone(), target: controls.target.clone() };
-  if (fresh || fit || !visible) fitView();
+  const pointed = explodeOverride === null && fit && pointerView();      // the shot shows what Claude points at
+  if (!pointed && (fresh || fit || !visible)) fitView();
   controls.update();
+  pointers.update(camera, visible ? host.clientWidth : width, visible ? host.clientHeight : height);
   renderer.render(scene, camera);
   const data = renderer.domElement.toDataURL('image/png');
   if (explodeOverride !== null) setExplode(saved);
@@ -904,7 +963,9 @@ export async function printImage() {
   camera.updateProjectionMatrix();
   if (fresh || !visible) fitView();
   controls.update();
+  pointers.root.visible = false;             // not for the carpenter
   renderer.render(scene, camera);
+  pointers.root.visible = true;
   const data = renderer.domElement.toDataURL('image/png');
   scene.background = bg;
   renderer.setPixelRatio(ratio);

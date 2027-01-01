@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from document import ONLY_3D_NAMES, Document, DocError, to_native, from_native, clean_material, clean_title, clean_generator
+from document import ONLY_3D_NAMES, Document, DocError, to_native, from_native, clean_material, clean_title, clean_generator, clean_pointers
 import layout
 import shapes
 
@@ -43,6 +43,7 @@ class Tab:
         self.local_name: str | None = None    # saved to the user's computer (not the data folder)
         self.selection: list[str] = []         # what the user has selected in the editor
         self.selection_seq = 0                 # bumped when Claude sets the selection
+        self.pointers: dict = {"items": [], "view": None, "seq": 0}   # flags shown in 3D (point_at_3d), view state
         self.suggested_name: str | None = None
 
     @property
@@ -179,6 +180,20 @@ class Store:
             self._bump(persist=False)
             return t.selection
 
+    def set_pointers(self, items: list, view: dict | None = None, tab_id: str | None = None) -> dict:
+        """Flags in the 3D view to show the user where something is; [] clears. View state: not undoable, not saved."""
+        with self.lock:
+            t = self.get_tab(tab_id)
+            p = clean_pointers(items, view)
+            for q in p["items"]:
+                if "part" in q:
+                    g = t.doc.group_by_id(q["part"])
+                    if not g or not g.assembly:
+                        raise DocError(f"Entity '{q['part']}' has no 3D placement")
+            t.pointers = {**p, "seq": t.pointers["seq"] + 1}
+            self._bump(persist=False)
+            return t.pointers
+
     def list_tabs(self) -> list[dict]:
         return [{**t.summary(), "active": t.id == self.active_id} for t in self.tabs.values()]
 
@@ -204,6 +219,7 @@ class Store:
                 "screenshot_view": self.screenshot_view,
                 "selection": t.selection,
                 "selection_seq": t.selection_seq,
+                "pointers": t.pointers,
             }
             if consume_screenshot:
                 self.screenshot_requested = False

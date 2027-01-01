@@ -215,3 +215,25 @@ def test_generator_info_reports_whether_the_script_changed(srv, tmp_path):
     assert j(srv.get_generator())["status"] == "changed"
     srv.store.apply([{"op": "set_generator", "generator": {"path": "elsewhere/gen.py"}}])
     assert j(srv.get_generator())["status"] == "missing"
+
+
+def test_point_at_3d_is_view_state(srv):
+    r = j(srv.apply_ops([{"op": "add_element", "tag": "rect", "layer": "CUT_OUTSIDE", "attrs": {"x": 0, "y": 0, "width": 50, "height": 50}},
+                         {"op": "group", "items": ["$0"], "name": "Plate"}]))
+    gid = r["results"][1]
+    assert "error" in j(srv.point_at_3d([{"at": [0, 0, 0], "label": "here", "part": gid}]))        # not placed in 3D
+    srv.store.apply([{"op": "update_group", "id": gid, "assembly": {"rotation": [0, 0, 0], "position": [0, 0, 0]}}])
+    srv.store.save("plate")
+    undo = len(srv.store.tab.undo_stack)
+    assert j(srv.point_at_3d([{"at": [1, 2, 3], "label": "here", "part": gid}, {"box": [10, 0, 0, 0, 4, 2]}],
+                             {"from": [0, 0, 1], "see_through": 3}))["pointers"] == 2
+    s = srv.store.state()
+    p = s["pointers"]
+    assert p["items"][1]["box"] == [0, 0, 0, 10, 4, 2] and p["items"][1]["at"] == [5, 2, 1]
+    assert p["view"]["see_through"] == 1 and p["seq"] == 1
+    assert not s["dirty"] and len(srv.store.tab.undo_stack) == undo
+    for bad in ([{"label": "no place"}], [{"at": [0, 0, 0]}], [{"at": [0, 0, 0], "label": "x", "color": "red"}], "{}"):
+        assert "error" in j(srv.point_at_3d(bad))
+    assert "error" in j(srv.point_at_3d([{"at": [0, 0, 0], "label": "x"}], {"from": [0, 0, 0]}))
+    j(srv.point_at_3d([]))
+    assert srv.store.state()["pointers"]["items"] == []

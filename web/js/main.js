@@ -67,6 +67,18 @@ on('doc', () => {
 });
 
 
+// Claude pointed at something in 3D (MCP point_at_3d): go there once, also when the page was just opened
+on('doc', () => {
+  const s = app.server, p = s.pointers;
+  if (!p?.items.length) return;
+  const key = `${s.instance}:${s.active}:${p.seq}`;
+  try {
+    if (sessionStorage.getItem('kerf.pointers') === key) return;
+    sessionStorage.setItem('kerf.pointers', key);
+  } catch (_) { return; }
+  actions.switchTab(s.active, '3d').then(() => preview3d.showPointers());
+});
+
 on('context', () => { updateStatus(); refreshInspector(); renderEntities(); });
 
 // ── 2D drawing ↔ 3D preview ────────────────────────────────

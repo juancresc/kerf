@@ -82,6 +82,7 @@ INSTRUCTIONS = f"""Kerf — a CNC design editor shared with the user (they see e
   fillet_corners and add_dogbones (Ø = material tool) instead of writing arc path data by hand.
 - More than ~5 parts or anything parametric: write a Python script with kerf_script (get_guide scripts).
 - Tools act on the active tab (list_tabs / switch_tab). get_selection = what the user selected.
+- Explaining WHERE something is (a joint, a weak spot, a change you propose): mark it with point_at_3d.
 - Name the project (set_project_name); after save_document give the share link {EDITOR_URL}/?open=<file>.
 - A project made by a script (get_document_info shows "generator"): change the script and re-run it,
   not the drawing, or the next run wipes your edit. get_generator shows its stored source.
@@ -656,6 +657,24 @@ def set_selection(items: Ids) -> str:
     changed. Ids as a list or comma-separated ("el-3,g-2"); empty clears."""
     sel = store.set_selection(ids_arg(items))
     return json.dumps({"selected": len(sel)})
+
+
+@tool
+def point_at_3d(pointers: list | str, view: dict | str | None = None) -> str:
+    """Show the user WHERE something is: flags with a text in the 3D view, and optional coloured see-through boxes
+    that mark a zone (a pocket to add, the wood that's left…). The editor switches to 3D. Use it when you explain
+    something about a place in the model. Temporary: never saved, printed, exported or undoable; the user can
+    clear them in the 3D panel. Replaces the previous pointers; [] clears. take_screenshot("3d") shows the same view.
+
+    Args:
+        pointers: [{"at": [x,y,z], "label": "short text", "color": "#dc2626", "box": [x0,y0,z0,x1,y1,z1], "part": "g-3"}].
+            World mm as in describe_assembly (X width, Y up, Z toward the viewer). "at" defaults to the box's centre;
+            "part" (an entity id) makes it move with that part; give its coordinates with the sliders at 0.
+        view: optional camera: {"from": [x,y,z] direction to look from ([0,0,1] = front), "target": [x,y,z] (default: the
+            pointers), "distance": mm, "explode": 0–1, "see_through": 0–1}. Omitted: the user's view stays.
+    """
+    p = store.set_pointers(parse_json(pointers, "pointers"), parse_json(view, "view") if view else None)
+    return json.dumps({"pointers": len(p["items"])})
 
 
 @tool
@@ -1332,6 +1351,13 @@ async def post_selection(request):
 
 
 @api
+async def post_pointers(request):
+    body = await request.json()
+    p = store.set_pointers(body.get("pointers") or [], body.get("view"), body.get("tab"))
+    return web.json_response({"ok": True, "pointers": len(p["items"])})
+
+
+@api
 async def get_files(request):
     return web.json_response({"files": store.list_files(), "open": store.file})
 
@@ -1523,6 +1549,7 @@ def run_http_server():
     r.add_post("/api/file/mkdir", post_mkdir)
     r.add_get("/api/browse", get_browse)
     r.add_post("/api/selection", post_selection)
+    r.add_post("/api/pointers", post_pointers)
     r.add_post("/api/file/save", post_save)
     r.add_post("/api/file/delete", post_delete)
     r.add_post("/api/file/import", post_import)

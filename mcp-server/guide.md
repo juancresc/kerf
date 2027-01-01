@@ -83,6 +83,8 @@ Each entity's `assembly` has these fields:
 
 **Measurements in 3D (rule):** every measurement the user gives goes into the 3D view. Sizes the piece itself still depends on that nobody has measured go there too, marked missing (shown as **FALTA**): only those that change the furniture, not room context the design doesn't use (the counter's or the tile's height from the floor…). Tool `set_dims3d` / op `set_dims3d {dims3d: [{a: [x,y,z], b: [x,y,z], label, kind}]}` / `Drawing.dim(a, b, label, kind)` in scripts; `kind` is `"measured"` (blue), `"design"` (grey) or `"missing"` (red, FALTA). The 3D panel's **Dimensions: On/Off** switch (and the ruler button on the 3D tool bar) shows or hides them. A position that was only guessed (from a photo) never becomes a cut or a printed size: draw it on a non-export reference layer marked "to measure".
 
+**Showing the user where something is:** `point_at_3d(pointers, view)` puts flags with a text in the 3D view, and see-through boxes for zones (`box`), and moves the camera there (`view: {from, distance, explode, see_through}`). Use it instead of describing a place in words. Temporary: never in the file, the prints or the exports; `[]` clears. Over HTTP: `POST /api/pointers {pointers, view}`.
+
 **Nested entities:** group a drawer's 5 part-entities into one "Drawer 1" entity (the `group` op accepts entity ids). Quantities (`qty`) are used by `export_parts`.
 
 **Fixing entities:** `move_to_entity(ids, entity)` (op `set_group {items, group}`) adds shapes or entities to an entity, or takes them out when `entity` is empty. Entities left empty disappear.

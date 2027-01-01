@@ -252,6 +252,57 @@ def clean_dims3d(dims) -> list[dict]:
     return out
 
 
+POINTERS_MAX = 30
+
+
+def clean_pointers(items, view=None) -> dict:
+    """Pointers shown in the 3D preview to show the user something (view state of a tab, never in the file):
+    items [{at: [x,y,z], label, color, box?: [x0,y0,z0,x1,y1,z1], part?}], view {from?, target?, distance?, explode,
+    see_through}. World mm. Unlike file data these come from a live call: bad entries are errors."""
+    if not isinstance(items, list) or len(items) > POINTERS_MAX:
+        raise DocError(f"pointers: a list of up to {POINTERS_MAX} items")
+    out = []
+    for i, p in enumerate(items):
+        if not isinstance(p, dict):
+            raise DocError(f"pointer {i}: expected an object")
+        try:
+            q = {"label": "\n".join(" ".join(line.split()) for line in str(p.get("label") or "").strip().split("\n"))[:200]}
+            if p.get("box") is not None:
+                b = _numbers(p["box"], 6)
+                q["box"] = [min(b[k], b[k + 3]) for k in range(3)] + [max(b[k], b[k + 3]) for k in range(3)]
+            at = p.get("at")
+            if at is None and "box" in q:
+                at = [(q["box"][k] + q["box"][k + 3]) / 2 for k in range(3)]
+            q["at"] = _numbers(at, 3)
+        except (DocError, TypeError, ValueError) as e:
+            raise DocError(f"pointer {i}: {e}")
+        if not q["label"] and "box" not in q:
+            raise DocError(f"pointer {i}: needs a label or a box")
+        color = str(p.get("color") or "#dc2626")
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise DocError(f"pointer {i}: color must be #rrggbb")
+        q["color"] = color
+        if p.get("part"):
+            q["part"] = str(p["part"])
+        out.append(q)
+    v = None
+    if view is not None:
+        if not isinstance(view, dict):
+            raise DocError("view: expected an object")
+        try:
+            v = {k: max(0.0, min(1.0, _numbers([view.get(k) or 0], 1)[0])) for k in ("explode", "see_through")}
+            for k in ("from", "target"):
+                if view.get(k) is not None:
+                    v[k] = _numbers(view[k], 3)
+            if view.get("distance") is not None:
+                v["distance"] = max(10.0, _numbers([view["distance"]], 1)[0])
+        except (DocError, TypeError, ValueError) as e:
+            raise DocError(f"view: {e}")
+        if v.get("from") == [0, 0, 0]:
+            raise DocError("view: from is a direction, it can't be 0,0,0")
+    return {"items": out, "view": v}
+
+
 GENERATOR_SOURCE_MAX = 1_000_000
 
 
