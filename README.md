@@ -16,7 +16,8 @@ The same bench as a cut sheet, ready for the CNC:
 - **Entities:** group a part's outline + holes. Double-click to edit inside, set quantity and 3D placement.
 - **3D preview** of the assembled design, with sliders (e.g. desk height). Export **GLB** / **STL**.
 - **Exports:** CNC **SVG** and **DXF** (mm, true arcs, circles), **parts for nesting** (SVG + DXF per part, zipped), SVG, PNG. **Imports:** SVG, DXF.
-- Undo/redo, autosave session, Open/Save As in the data folder or anywhere on your computer.
+- **Welcome page** with all your projects: pictures, new, rename, delete (deleted files go to `data/.trash/`).
+- Projects save themselves as you work. **Save** marks a version that **File → Revert to last save** goes back to. Undo/redo, Save As, or open files from anywhere on your computer.
 
 Start
 ```
@@ -69,7 +70,7 @@ The `kerf` MCP server (SSE on port 8766) gives Claude the same editor you see. T
 
 **File → Copy link to this project** copies the link for the current tab. The project must be saved in the data folder, and the current 2D/3D view is included.
 
-A missing file just shows "not found". When deployed, a link like `/?token=…&open=…` signs in first and then opens the file.
+Without `?open=`, the address shows the welcome page. A missing file shows "not found" and the welcome page. When deployed, a link like `/?token=…&open=…` signs in first and then opens the file.
 
 ## Deploying (reachable from other machines)
 

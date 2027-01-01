@@ -79,8 +79,11 @@ web/js/
   materials.js material presets
   textures.js  procedural canvas textures by material type (grain, plywood plies on cut edges, MDF,
                brushed metal, clear acrylic), mm UVs, Textures toggle in the 3D panel
+  home.js      welcome page (#home, over the running editor): project cards, new/rename/delete, the address
+               (/ = welcome, /?open=<file>, /?tab=<id> for drafts), 3D thumbnails (POST /api/thumbnail)
   main.js      wiring: state → views, status bar, code panel, side panel, selection sync, screenshots
-data/          projects (*.kerf), imports (.svg/.dxf), exports/, .session.json (gitignored)
+data/          projects (*.kerf), imports (.svg/.dxf), exports/, .session.json (gitignored);
+               .history/ (what revert goes back to), .trash/ (deleted projects), .thumbs/ (card pictures)
 ```
 
 ### Model rules
@@ -113,6 +116,8 @@ data/          projects (*.kerf), imports (.svg/.dxf), exports/, .session.json (
   - layout: `move {items,dx,dy}`, `transform {items,transform}`, `arrange {sheet_width,sheet_height,margin,gap,rotate,notes}`;
   - `set_title` (the project name), `set_generator` (record of the generating script; `clear` keeps it).
 - Undo/redo and dirty tracking are per tab. Visibility is view state: not undoable, doesn't make the file dirty.
+- **Projects are files in `data/`, and a tab with a `.kerf` autosaves** (`Store._autosave`, ~0.5 s after an edit). It never writes over a file it didn't last read or write (generators write `.kerf` files directly): the tab gets `conflict` (`changed` / `missing` / `failed`) until Save (`overwrite`) or Revert. Before the first autosave the old file is copied to `data/.history/`; `revert` restores that, or loads the file if it changed on disk. Tabs without a file are drafts, kept only in the session.
+- The UI shows `unsaved` (won't be saved by itself), not `dirty`.
 - `dirty` means the content fingerprint differs from the last save/open. Rapid single-field edits coalesce into one undo step.
 - Each state response carries the active tab's doc. The reference image is only an id; the image itself comes from `GET /api/background`.
 - `selection` per tab: the browser reports it (`POST /api/selection`). Claude sets it through MCP (`selection_seq`), and the browser then highlights and zooms to it.
@@ -123,7 +128,7 @@ The compose file publishes both ports on 127.0.0.1 only. The `local_only` middle
 
 - **State:** `GET /api/state[?since=V&instance=I]` (long-poll).
 - **Editing:** `POST /api/ops {ops,label}` · `POST /api/undo|redo`.
-- **Files and tabs:** `POST /api/file/new|open|close|activate|revert|save|saved-local|mkdir|delete|import` (import takes `svg | dxf (base64) | project`) · `GET /api/files` · `GET /api/browse?folder=`.
+- **Files and tabs:** `GET /api/projects` · `GET|POST /api/thumbnail` · `POST /api/file/new|open|close|activate|revert|save|rename|saved-local|mkdir|delete|import` (new with a `name` makes the file; delete moves it to `data/.trash/`) (import takes `svg | dxf (base64) | project`) · `GET /api/files` · `GET /api/browse?folder=`.
 - **Exports:** `GET /api/export/{cnc|cnc-dxf|parts|sheets|file|project}` · `GET /api/cutlist?tab=&kerf=&trim=` (cut list for the lumber yard: pieces on export layers, twins merged, guillotine panel-saw layout; printed by `web/cutlist.html` + `web/js/cutlist.js`, toolbar **Cut list** / Export menu).
 - **Scripts:** `GET /api/script` (kerf_script.py) · `GET /api/generator?tab=` (stored generator + source, and whether data/<path> still matches) · `GET /api/check?tab=` (check_cnc for any tab) · `GET /api/assembly?tab=` (describe_assembly) · `POST /api/structure {tab, params, loads, push_height}` (describe_structure). `add_layer` takes `exist_ok` (update instead of failing) so generators can re-run.
 - **Other:** `POST /api/pointers {tab?, pointers, view}` (flags in 3D) · `POST /api/selection` · `POST /api/screenshot` · `GET /api/background` · `GET /api/guide`.

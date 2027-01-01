@@ -15,9 +15,27 @@
 </head>
 <body>
 
+<!-- Welcome page (home.js): over the editor; hidden while a project is showing -->
+<section class="home" id="home">
+  <header class="home-head">
+    <span class="home-logo">KERF</span>
+    <button class="btn" id="home-connect">Connect Claude</button>
+    <button class="btn" id="home-open">Open from computer…</button>
+    <button class="btn primary" data-new></button>
+  </header>
+  <div class="home-main">
+    <h1 id="home-title" hidden>Projects</h1>
+    <ul class="home-grid" id="home-grid"></ul>
+    <div class="home-empty" id="home-empty" hidden>
+      <p>Your projects live here. Start one to begin designing.</p>
+      <button class="btn primary" data-new></button>
+    </div>
+  </div>
+</section>
+
 <!-- Title + menus -->
 <header class="titlebar">
-  <div class="app-name">KERF</div>
+  <button class="app-name" id="app-home" title="All projects">KERF</button>
   <nav class="menubar" id="menubar"></nav>
   <div class="doc-title" id="doc-title">Untitled</div>
   <button class="connect-btn" id="connect-claude" title="Copy-paste setup for Claude Code, Claude Desktop or curl">Connect Claude</button>

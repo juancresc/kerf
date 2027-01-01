@@ -450,7 +450,7 @@ function renderDocumentInfo() {
   inspector.innerHTML = `<h2>Document</h2>
     <div class="kv" style="margin-top:8px">
       <label>Project</label><input type="text" data-title value="${esc(s.tabs.find(t => t.id === s.active)?.title || '')}" placeholder="${esc(s.name)}" title="Project name: shown on the tab and saved in the file. The file name doesn't change.">
-      <label>File</label><span class="val">${s.file ? esc(s.file) : '<span class="muted">not saved yet</span>'}${s.dirty ? ' •' : ''}</span>
+      <label>File</label><span class="val">${s.file ? esc(s.file) : '<span class="muted">not saved yet</span>'}${s.unsaved ? ' •' : ''}</span>
       <label>Size</label><span class="val">${fmt(doc.width)} × ${fmt(doc.height)} mm</span>
       <label>Elements</label><span class="val">${doc.elements.length}</span>
     </div>

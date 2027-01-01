@@ -121,15 +121,20 @@ def test_cnc_export_uses_the_export_flag_not_visibility(store):
 def test_tabs_open_switch_close(store):
     first = store.active_id
     store.save("one")
-    add_rect(store)                       # "one" now has unsaved changes
+    add_rect(store)
     store.new()                           # new tab; "one" keeps its changes
-    assert len(store.tabs) == 2 and store.active_id != first and not store.doc.elements
+    draft = store.active_id
+    assert len(store.tabs) == 2 and draft != first and not store.doc.elements
     store.open("one")                     # already open → switches to it
-    assert store.active_id == first and store.dirty
+    assert store.active_id == first and len(store.doc.elements) == 1
+    store.close()                         # it has a file, so the edit is saved
+    assert first not in store.tabs
+    add_rect(store)
     with pytest.raises(DocError, match="unsaved"):
-        store.close()
-    store.close(discard=True)
-    assert len(store.tabs) == 1 and first not in store.tabs
+        store.close(draft)                # a draft has nowhere to save itself
+    store.close(draft, discard=True)
+    store.open("one")
+    assert len(store.doc.elements) == 1
 
 
 def test_pristine_untitled_tab_is_reused(store):

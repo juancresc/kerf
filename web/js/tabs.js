@@ -14,7 +14,7 @@ export function renderTabs() {
     const active = t.id === s.active;
     const view = app.tabViews[t.id] || '2d';
     return `<div class="tab ${active ? 'active' : ''}" data-tab="${esc(t.id)}" title="${esc(t.name)}\n${esc(t.file || t.local_name || 'Not saved yet')}${active ? '\nDouble-click the name to rename the project' : ''}">
-      <span class="tab-name">${esc(t.name)}</span>${t.dirty ? '<span class="tab-dirty" title="Unsaved changes">●</span>' : ''}
+      <span class="tab-name">${esc(t.name)}</span>${t.unsaved ? `<span class="tab-dirty" title="${t.conflict ? 'Changes not saved: the file changed outside the editor' : 'Unsaved changes'}">●</span>` : ''}
       ${active ? `<span class="tab-views" role="tablist">
           <button class="${view === '2d' ? 'on' : ''}" data-view="2d" title="Drawing (2D)">2D</button><button
             class="${view === '3d' ? 'on' : ''}" data-view="3d" title="3D preview (3)">3D</button></span>`
@@ -22,7 +22,7 @@ export function renderTabs() {
       ${active ? `<button class="tab-ref" data-ref="${esc(t.id)}" title="Copy a link to this tab (plus the selection) to paste into Claude">⧉</button>` : ''}
       <button class="tab-close" data-close="${esc(t.id)}" title="Close">×</button></div>`;
   });
-  html.push('<button class="tab-new" data-new title="New document">+</button>');
+  html.push('<button class="tab-new" data-new title="New project">+</button>');
   bar.innerHTML = html.join('');
 }
 

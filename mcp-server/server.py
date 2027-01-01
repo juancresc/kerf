@@ -91,6 +91,9 @@ INSTRUCTIONS = f"""Kerf — a CNC design editor shared with the user (they see e
   kind "missing" (shown as FALTA): only those that change the furniture, never room context the
   design doesn't use (floor-to-counter, tile height from the floor…). Never draw a cut or print a size from a guessed position: keep it
   as a reference marked "to measure" until it's measured.
+- A document that has a file saves itself after each edit; a new one needs save_document with a name
+  once. "file_conflict" (get_document_info) = the file was changed or removed outside the editor, so
+  saving stopped: ask the user whether to revert_document (load the file) or save with overwrite.
 - Never discard the user's unsaved work or close their tabs without asking."""
 try:
     from mcp.server.transport_security import TransportSecuritySettings
@@ -161,6 +164,7 @@ def summary() -> dict:
     s = store.state(include_doc=False)
     d = store.doc
     return {"generator": generator_info(d), "tab": s["active"], "file": s["file"], "name": s["name"], "title": d.title, "dirty": s["dirty"],
+            "unsaved": s["unsaved"], "file_conflict": s["conflict"],
             "width_mm": d.width, "height_mm": d.height, "elements": len(d.elements),
             "entities": len(d.groups), "layers": [l.name for l in d.layers], "material": d.material,
             "can_undo": s["can_undo"], "can_redo": s["can_redo"], "open_tabs": store.list_tabs()}
@@ -248,15 +252,19 @@ def close_document(tab: str = "", discard_changes: bool = False) -> str:
 
 
 @tool
-def save_document(file: str = "") -> str:
+def save_document(file: str = "", overwrite: bool = False) -> str:
     """Save the project (.kerf: layers, entities, 3D placements, parameters, material,
     reference image). Without `file` it saves to its current file; with `file` it saves under
     that name (Save As; overwrites). Use export_svg / export_cnc for SVG and DXF.
+    A project that has a file saves itself after every edit; saving it marks the version
+    revert_document goes back to. A new document needs this once, with a name.
 
     Args:
         file: Optional path relative to the data folder, e.g. "desk/v2" → desk/v2.kerf.
+        overwrite: Replace the document's own file even though something else (a generator script)
+            changed it since. Ask the user first.
     """
-    return json.dumps({"saved": store.save(file or None)})
+    return json.dumps({"saved": store.save(file or None, overwrite=overwrite)})
 
 
 @tool
@@ -794,8 +802,9 @@ def clear_document() -> str:
 
 @tool
 def revert_document() -> str:
-    """Reload the active document from its saved file, dropping unsaved changes (undoable).
-    Ask the user first."""
+    """Go back to the version last saved with save_document / ⌘S (or as it was when opened),
+    dropping what was saved automatically since. If a script changed the file meanwhile, load that
+    version instead. Undoable. Ask the user first."""
     store.revert()
     return json.dumps(summary())
 
@@ -1305,12 +1314,14 @@ def action(fn):
 
 post_undo = action(lambda b: store.undo(b.get("tab")))
 post_redo = action(lambda b: store.redo(b.get("tab")))
-post_new = action(lambda b: store.new(b.get("width", 800), b.get("height", 600)))
+post_new = action(lambda b: store.new_project(b["name"], b.get("width", 800), b.get("height", 600)) if b.get("name")
+                  else store.new(b.get("width", 800), b.get("height", 600)))
 post_open = action(lambda b: store.open(b["file"]))
 post_close = action(lambda b: store.close(b.get("tab"), b.get("discard", False)))
 post_activate = action(lambda b: store.activate(b["tab"]))
 post_revert = action(lambda b: store.revert(b.get("tab")))
-post_save = action(lambda b: store.save(b.get("file") or None, b.get("tab")))
+post_save = action(lambda b: store.save(b.get("file") or None, b.get("tab"), bool(b.get("overwrite"))))
+post_rename = action(lambda b: store.rename_project(b["title"], b.get("file"), b.get("tab")))
 post_saved_local = action(lambda b: store.mark_saved_elsewhere(b["name"], b.get("tab")))
 post_delete = action(lambda b: store.delete_file(b["file"]))
 post_mkdir = action(lambda b: store.make_folder(b["folder"]))
@@ -1360,6 +1371,26 @@ async def post_pointers(request):
 @api
 async def get_files(request):
     return web.json_response({"files": store.list_files(), "open": store.file})
+
+
+@api
+async def get_projects(request):
+    """The welcome page: every project in the data folder, and open tabs without a file."""
+    return web.json_response(store.projects())
+
+
+@api
+async def get_thumbnail(request):
+    """Picture of a project (?file=) or an open tab (?tab=)."""
+    body, ctype = store.thumbnail(request.query.get("file"), request.query.get("tab"))
+    return web.Response(body=body, content_type=ctype, headers={"Cache-Control": "no-cache"})
+
+
+@api
+async def post_thumbnail(request):
+    body = await request.json()
+    store.save_thumbnail(body["tab"], base64.b64decode(body["image"]))
+    return web.json_response({"ok": True})
 
 
 @api
@@ -1554,6 +1585,10 @@ def run_http_server():
     r.add_post("/api/file/delete", post_delete)
     r.add_post("/api/file/import", post_import)
     r.add_get("/api/files", get_files)
+    r.add_get("/api/projects", get_projects)
+    r.add_post("/api/file/rename", post_rename)
+    r.add_get("/api/thumbnail", get_thumbnail)
+    r.add_post("/api/thumbnail", post_thumbnail)
     r.add_get("/api/background", get_background)
     r.add_get("/api/export/{kind}", get_export)
     r.add_post("/api/screenshot", post_screenshot)

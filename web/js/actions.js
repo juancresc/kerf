@@ -32,7 +32,7 @@ export async function closeTab(tabId = app.server.active) {
   const tab = app.server.tabs.find(t => t.id === tabId);
   if (!tab) return;
   let discard = false;
-  if (tab.dirty) {
+  if (tab.unsaved) {                       // projects with a file save themselves
     if (tabId !== app.server.active) await api.activate(tabId);
     const choice = await askSave(tab.name, 'close it');
     if (choice === null) return;
@@ -40,7 +40,8 @@ export async function closeTab(tabId = app.server.active) {
     discard = choice === 'discard';
   }
   localHandles.delete(tabId);
-  await api.close(tabId, discard);
+  const s = await api.close(tabId, discard);
+  if (s?.tabs.length === 1 && !s.file && !s.can_undo && !s.doc?.elements.length) emit('go-home');   // that was the last one
 }
 
 /** Show a document tab; `view` switches between its Drawing (2d) and 3D views. */
@@ -51,15 +52,21 @@ export async function switchTab(tabId, view) {
   emit('view-mode');
 }
 
-/** Open a data-folder file from a share link; a missing file just shows a message. */
+/** Open a project from the welcome page. */
+export async function openProject(file) {
+  if (await api.open(file)) afterSwitch();
+}
+
+/** Open a data-folder file from a share link; a missing file just shows a message. Returns whether it opened. */
 export async function openShared(file, view) {
   const s = await api.open(file);
-  if (!s) return;                           // api already showed the error (e.g. not found)
+  if (!s) return false;                           // api already showed the error (e.g. not found)
   if (view === '3d' || view === '2d') {
     setTabView(s.active, view);
     app.view = view;
     emit('view-mode');
   }
+  return true;
 }
 
 const shareUrl = (file, view) => `${location.origin}/?open=${file.split('/').map(encodeURIComponent).join('/')}${view === '3d' ? '&view=3d' : ''}`;
@@ -142,19 +149,19 @@ function readSize(form) {
   return { w: Math.round(w * 1000) / 1000, h: Math.round(h * 1000) / 1000 };
 }
 
-export async function newDocument() {
-  let size = null;
+export async function newDocument(suggestion) {
+  let size = null, name = '';
   const ok = await modal({
-    title: 'New document',
-    html: sizeFields(2440, 1220) + `<div class="kv" style="margin-top:10px"><label>Material</label>
+    title: 'New project',
+    html: `<div class="kv" style="margin-bottom:10px"><label>Name</label><input name="title" class="field" maxlength="120" value="${esc(typeof suggestion === 'string' ? suggestion : 'New project')}"></div>` + sizeFields(2440, 1220) + `<div class="kv" style="margin-top:10px"><label>Material</label>
         <select name="material" class="field">${MATERIAL_PRESETS.map((p, i) => `<option value="${i}">${esc(p.name)} mm</option>`).join('')}</select></div>
-      <p class="hint" style="margin-top:10px">Opens in a new tab. 1 unit = 1 mm, with the default CNC layers. Material, thickness and sheet size can be changed later in the Inspector.</p>`,
+      <p class="hint" style="margin-top:10px">Saves itself as you work. 1 unit = 1 mm, with the default CNC layers. Material, thickness and sheet size can be changed later in the Inspector.</p>`,
     buttons: [{ label: 'Cancel', value: false }, { label: 'Create', value: true, kind: 'primary' }],
     setup: bindPresets,
-    onSubmit: (form) => { size = readSize(form); if (size) size.material = MATERIAL_PRESETS[+form.material.value]; return !!size; },
+    onSubmit: (form) => { name = form.title.value.trim(); if (!name) { toast('Give it a name', 'error'); return false; } size = readSize(form); if (size) size.material = MATERIAL_PRESETS[+form.material.value]; return !!size; },
   });
   if (!ok) return;
-  if (await api.newDoc(size.w, size.h)) {
+  if (await api.newDoc(name, size.w, size.h)) {
     const p = size.material;
     await api.ops([{ op: 'set_material', material: { name: p.name.replace(/ \d+.*$/, ''), type: p.type, thickness: p.thickness,
       color: p.color, sheet_width: size.w, sheet_height: size.h } }], 'Material');
@@ -163,6 +170,7 @@ export async function newDocument() {
 }
 
 function afterSwitch() {
+  emit('enter-editor');
   setSelection([]);
   setContext(null);
   app.view = app.tabViews[app.server.active] || '2d';
@@ -289,7 +297,9 @@ function toBase64(file) {
 export async function save() {
   const tab = app.server.tabs.find(t => t.id === app.server.active);
   if (app.server.file) {
-    const s = await api.save();
+    const changed = app.server.conflict === 'changed';
+    if (changed && !await confirmDialog('Replace the newer file?', `“${app.server.file}” was changed outside the editor (by a script, for example) after you opened it. Saving replaces that version with this one. To load it instead, use File → Revert.`, 'Replace', true)) return false;
+    const s = await api.save(undefined, changed);
     if (s) toast(`Saved ${s.file}`, 'ok');
     return !!s;
   }
@@ -346,7 +356,10 @@ export async function saveToComputer() {
 
 export async function revert() {
   if (!app.server.file) return toast('This document has never been saved to the data folder', 'error');
-  if (!await confirmDialog('Revert to saved?', `Reload “${app.server.file}” from disk? Your unsaved changes can still be undone afterwards.`, 'Revert')) return;
+  const message = app.server.conflict === 'changed'
+    ? `Load the version of “${app.server.file}” that was saved outside the editor? You can undo this.`
+    : 'Go back to the version you last saved with Save, or as it was when you opened it? You can undo this.';
+  if (!await confirmDialog('Revert?', message, 'Revert')) return;
   await api.revert();
 }
 

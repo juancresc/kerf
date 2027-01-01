@@ -11,6 +11,7 @@ import { renderTabs } from './tabs.js';
 import * as preview3d from './preview3d.js';
 import * as actions from './actions.js';
 import { connectDialog } from './connect.js';
+import { startHome } from './home.js';
 
 const titleEl = document.getElementById('doc-title');
 const conn = document.getElementById('conn');
@@ -76,6 +77,7 @@ on('doc', () => {
     if (sessionStorage.getItem('kerf.pointers') === key) return;
     sessionStorage.setItem('kerf.pointers', key);
   } catch (_) { return; }
+  emit('enter-editor');                   // from the welcome page too: the user has to see it
   actions.switchTab(s.active, '3d').then(() => preview3d.showPointers());
 });
 
@@ -165,13 +167,21 @@ on('connection', () => {
   document.getElementById('conn-label').textContent = app.connected ? 'Connected' : 'Server offline — retrying';
 });
 
+// Why a project stopped saving itself
+const CONFLICTS = {
+  changed: 'not saved: the file was changed outside the editor (Save or Revert)',
+  missing: 'not saved: the file is gone (Save puts it back)',
+  failed: 'not saved: the file could not be written',
+};
+on('left-home', updateTitle);
+
 function updateTitle() {
   const s = app.server;
   // Project name first; the file (or "not saved") after it, dimmer
   const where = s.file || s.tabs?.find(t => t.id === s.active)?.local_name || 'not saved';
   titleEl.innerHTML = `${esc(s.name || 'Untitled')}${where !== s.name ? ` <span class="file">— ${esc(where)}</span>` : ''}` +
-    `${s.dirty ? ' <span class="dirty" title="Unsaved changes">● edited</span>' : ''}`;
-  document.title = `${s.dirty ? '• ' : ''}${s.name} — Kerf`;
+    `${s.unsaved ? ` <span class="dirty">● ${CONFLICTS[s.conflict] || 'not saved'}</span>` : ''}`;
+  if (!app.home) document.title = `${s.unsaved ? '• ' : ''}${s.name} — Kerf`;
 }
 
 let selectionGeometry = null;
@@ -311,7 +321,4 @@ document.getElementById('ruler-corner').addEventListener('click', canvas.toggleU
 app.zoom = +app.zoom || 1;
 canvas.setTool('select');
 startSync();
-
-// Share links: /?open=desk/desk.kerf[&view=3d] opens that file (or switches to its tab)
-const shareParams = new URLSearchParams(location.search);
-if (shareParams.get('open')) actions.openShared(shareParams.get('open'), shareParams.get('view'));
+startHome();             // the welcome page, or the project in the address (/?open=desk/desk.kerf[&view=3d])

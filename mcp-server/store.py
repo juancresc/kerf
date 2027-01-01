@@ -4,6 +4,12 @@ Both the MCP tools and the browser (HTTP) go through `Store.apply()` / file meth
 every change is validated once, versioned, undoable and autosaved. The browser never
 pushes whole documents; it sends operations and renders what the store returns.
 
+Projects live as .kerf files in the data folder and save themselves: an edit to a tab that has a
+file is written to it about half a second later (`_autosave`). The file is never overwritten when
+something else (a generator script) changed it meanwhile, and the version from before the first
+automatic save is kept in data/.history/ for `revert`. Tabs without a file are drafts, kept in the
+session file until they're saved.
+
 Several documents can be open at once (tabs). Operations target the *active* tab unless
 a tab id is given; the browser and Claude share the same active tab.
 """
@@ -45,6 +51,17 @@ class Tab:
         self.selection_seq = 0                 # bumped when Claude sets the selection
         self.pointers: dict = {"items": [], "view": None, "seq": 0}   # flags shown in 3D (point_at_3d), view state
         self.suggested_name: str | None = None
+        # Autosave (tabs with a .kerf file)
+        self.touched = False                  # edited since the file was last written: autosave is due
+        self.disk_hash: str | None = None     # the file as we last read or wrote it
+        self.checkpointed = False             # data/.history/ has the version `revert` goes back to
+        self.conflict: str | None = None      # why autosave stopped: "changed" | "missing" | "failed"
+
+    @property
+    def unsaved(self) -> bool:
+        """Changes nothing will save by itself: a draft, or a file autosave may not write."""
+        autosaves = self.file and self.file.lower().endswith(NATIVE_EXT) and self.touched and not self.conflict
+        return self.dirty and not autosaves
 
     @property
     def name(self) -> str:
@@ -63,11 +80,12 @@ class Tab:
 
     def summary(self) -> dict:
         return {"id": self.id, "name": self.name, "title": self.doc.title, "file": self.file, "dirty": self.dirty,
-                "local_name": self.local_name}
+                "unsaved": self.unsaved, "conflict": self.conflict, "local_name": self.local_name}
 
     def to_session(self) -> dict:
         return {"id": self.id, "file": self.file, "dirty": self.dirty, "local_name": self.local_name,
-                "suggested_name": self.suggested_name,
+                "suggested_name": self.suggested_name, "touched": self.touched, "disk_hash": self.disk_hash,
+                "checkpointed": self.checkpointed, "conflict": self.conflict,
                 "saved_fingerprint": self.saved_fingerprint, "doc": self.doc.to_json()}
 
     @classmethod
@@ -75,6 +93,8 @@ class Tab:
         t = cls(d["id"], Document.from_json(d["doc"]), d.get("file"), bool(d.get("dirty")))
         t.saved_fingerprint = d.get("saved_fingerprint")
         t.local_name, t.suggested_name = d.get("local_name"), d.get("suggested_name")
+        t.touched, t.disk_hash = bool(d.get("touched")), d.get("disk_hash")
+        t.checkpointed, t.conflict = bool(d.get("checkpointed")), d.get("conflict")
         return t
 
 
@@ -90,6 +110,7 @@ class Store:
         self._next_tab = 1
         self.version = 0
         self._session_timer: threading.Timer | None = None
+        self._meta_cache: dict[str, tuple] = {}     # file → ((mtime, size), card data) for the welcome page
         # Screenshot handshake with the browser
         self.screenshot_requested = False
         self.screenshot_view = "2d"
@@ -141,6 +162,8 @@ class Store:
     def close(self, tab_id: str | None = None, discard: bool = False) -> str:
         with self.lock:
             tab = self.get_tab(tab_id)
+            if not discard:
+                self._autosave(tab)
             if tab.dirty and not discard:
                 raise DocError(f"'{tab.name}' has unsaved changes. Save it first, or pass "
                                f"discard_changes=true to drop them.")
@@ -211,6 +234,8 @@ class Store:
                 "file": t.file,
                 "name": t.name,
                 "dirty": t.dirty,
+                "unsaved": t.unsaved,
+                "conflict": t.conflict,
                 "can_undo": bool(t.undo_stack),
                 "can_redo": bool(t.redo_stack),
                 "undo_label": t.undo_stack[-1][1] if t.undo_stack else None,
@@ -266,7 +291,50 @@ class Store:
     def flush_session(self):
         with self.lock:
             self._session_timer = None
+            self.autosave_all()
             self._save_session()
+
+    # ── autosave ───────────────────────────────────────────
+    def autosave_all(self):
+        with self.lock:
+            for t in self.tabs.values():
+                self._autosave(t)
+
+    def _autosave(self, t: Tab):
+        """Write an edited tab to its .kerf, unless the file isn't the one we last read or wrote."""
+        if not (t.touched and t.dirty and t.file and t.file.lower().endswith(NATIVE_EXT)):
+            return
+        path, before = self.resolve(t.file, ext=""), t.conflict
+        try:
+            data = path.read_bytes() if path.exists() else None
+            if data is None:
+                t.conflict = "missing"
+            elif digest(data) != t.disk_hash:
+                t.conflict = "changed"
+            else:
+                if not t.checkpointed:                 # what `revert` goes back to
+                    write_atomic(self._history(t.file), data)
+                    t.checkpointed = True
+                self._write(t, path)
+        except OSError as e:
+            print(f"autosave of {t.file} failed: {e}")
+            t.conflict = "failed"
+        if t.conflict != before:
+            self._bump(persist=False)                  # the editor shows it
+
+    def _write(self, t: Tab, path: Path):
+        data = to_native(t.doc).encode("utf-8")
+        write_atomic(path, data)
+        t.disk_hash, t.saved_fingerprint = digest(data), fingerprint(t.doc)
+        t.dirty = t.touched = False
+        t.conflict = None
+
+    def _history(self, file: str) -> Path:
+        return self.data_dir / ".history" / file
+
+    def changed_on_disk(self, t: Tab) -> bool:
+        path = self.resolve(t.file, ext="") if t.file else None
+        return bool(path and path.exists() and digest(path.read_bytes()) != t.disk_hash)
 
     # ── mutations ──────────────────────────────────────────
     def apply(self, ops: list[dict], label: str | None = None, tab_id: str | None = None) -> list:
@@ -298,6 +366,7 @@ class Store:
                 t.last_coalesce = (key, now) if key else None
                 t.redo_stack.clear()
             t.doc = work
+            t.touched = True
             t.refresh_dirty()
             self._bump()
             return results
@@ -310,6 +379,7 @@ class Store:
             doc, label = t.undo_stack.pop()
             t.redo_stack.append((t.doc, label))
             t.doc = keep_view_state(doc, t.doc)
+            t.touched = True
             t.refresh_dirty()
             t.last_coalesce = None
             self._bump()
@@ -323,6 +393,7 @@ class Store:
             doc, label = t.redo_stack.pop()
             t.undo_stack.append((t.doc, label))
             t.doc = keep_view_state(doc, t.doc)
+            t.touched = True
             t.refresh_dirty()
             t.last_coalesce = None
             self._bump()
@@ -419,12 +490,15 @@ class Store:
             rel = self.rel(path)
             for t in self.tabs.values():
                 if t.file == rel:
+                    self._autosave(t)
                     self.active_id = t.id
                     self._bump()
                     return t.id
             ext = path.suffix.lower()
             if ext in (NATIVE_EXT, LEGACY_EXT):
-                tab = self._add_tab(from_native(path.read_text(encoding="utf-8")), rel)
+                data = path.read_bytes()
+                tab = self._add_tab(from_native(data.decode("utf-8")), rel)
+                tab.disk_hash = digest(data)
             else:
                 if ext == ".dxf":
                     from export import dxf_to_svg
@@ -439,21 +513,32 @@ class Store:
             return tab.id
 
     def revert(self, tab_id: str | None = None):
-        """Reload the tab's file from disk, dropping unsaved changes."""
+        """Go back to the last version saved on purpose (or as it was when opened), dropping what
+        autosave wrote since. If something else changed the file, load that instead. Undoable."""
         with self.lock:
             t = self.get_tab(tab_id)
             if not t.file:
                 raise DocError("This document has never been saved")
-            before = t.doc.clone()
-            t.doc = from_native(self.resolve(t.file, ext="").read_text(encoding="utf-8"))
-            t.undo_stack.append((before, "Revert"))
+            path, kept = self.resolve(t.file, ext=""), self._history(t.file)
+            from_disk = path.exists() and (self.changed_on_disk(t) or not (t.checkpointed and kept.exists()))
+            if not from_disk and not (t.checkpointed and kept.exists()):
+                raise DocError(f"File '{t.file}' not found")
+            data = (path if from_disk else kept).read_bytes()
+            doc = from_native(data.decode("utf-8"))
+            t.undo_stack.append((t.doc.clone(), "Revert"))
             t.redo_stack.clear()
             t.last_coalesce = None
-            t.saved_fingerprint = fingerprint(t.doc)
+            t.doc = doc
+            if from_disk:
+                t.disk_hash, t.checkpointed, t.conflict = digest(data), False, None
+                t.saved_fingerprint = fingerprint(doc)
+            t.touched = not from_disk                  # the kept version still has to be written back
             t.refresh_dirty()
             self._bump()
 
-    def save(self, name: str | None = None, tab_id: str | None = None) -> str:
+    def save(self, name: str | None = None, tab_id: str | None = None, overwrite: bool = False) -> str:
+        """Save now, or under another name. Also marks the version `revert` goes back to.
+        overwrite: replace the tab's file even if something else changed it."""
         with self.lock:
             t = self.get_tab(tab_id)
             target = name or t.file
@@ -464,12 +549,12 @@ class Store:
             rel = self.rel(path)
             if any(o.file == rel and o is not t for o in self.tabs.values()):
                 raise DocError(f"'{rel}' is open in another tab")
+            if rel == t.file and not overwrite and self.changed_on_disk(t):
+                raise DocError(f"'{rel}' was changed outside the editor since it was opened. Revert to load "
+                               "that version, or save with overwrite to replace it.")
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(to_native(t.doc), encoding="utf-8")
-            os.replace(tmp, path)
-            t.file, t.dirty, t.local_name = rel, False, None
-            t.saved_fingerprint = fingerprint(t.doc)
+            self._write(t, path)
+            t.file, t.local_name, t.checkpointed = rel, None, False
             self._bump()
             return t.file
 
@@ -483,14 +568,123 @@ class Store:
             t.local_name = name
             self._bump()
 
-    def delete_file(self, name: str):
+    # ── projects (the welcome page) ────────────────────────
+    def projects(self) -> dict:
+        """Every project in the data folder (newest first), and open tabs that have no file yet."""
+        with self.lock:
+            self.autosave_all()
+            out = []
+            for f in self.list_files():
+                if f["kind"] not in (NATIVE_EXT[1:], LEGACY_EXT[1:]):
+                    continue
+                out.append({"file": f["file"], "modified": f["modified"], **self._card(f),
+                            "thumb": self._thumb_stamp(f["file"])})
+            conflicts = {t.file: t.conflict for t in self.tabs.values() if t.conflict}
+            for p in out:
+                p["conflict"] = conflicts.get(p["file"])
+            out.sort(key=lambda p: -p["modified"])
+            drafts = [{"tab": t.id, "name": t.name, **card(t.doc), "thumb": self.version}
+                      for t in self.tabs.values() if not t.file and not t.pristine()]
+            return {"projects": out, "drafts": drafts}
+
+    def _card(self, f: dict) -> dict:
+        path = self.data_dir / f["file"]
+        key = (path.stat().st_mtime_ns, f["size"])
+        hit = self._meta_cache.get(f["file"])
+        if not hit or hit[0] != key:
+            try:
+                doc = from_native(path.read_text(encoding="utf-8"))
+                info = {"name": doc.title or path.stem, **card(doc)}
+            except (DocError, ValueError, OSError):    # show it anyway: opening it gives the reason
+                info = {"name": path.stem, "parts": 0, "elements": 0, "damaged": True}
+            hit = self._meta_cache[f["file"]] = (key, info)
+        return hit[1]
+
+    def new_project(self, name: str, width: float = 800, height: float = 600) -> str:
+        """A new, empty project with its own file, open in a new tab. Returns the tab id."""
+        with self.lock:
+            title = clean_title(name) or "Untitled"
+            base = re.sub(r"[^\w \-.,()]+", " ", title)
+            base = re.sub(r"\s+", " ", base).strip(" .") or "Untitled"
+            stem, n = base, 2
+            while self.find(stem + NATIVE_EXT).exists():
+                stem, n = f"{base} {n}", n + 1
+            self.new(width, height)
+            self.tab.doc.title = title
+            self.save(stem + NATIVE_EXT)
+            return self.active_id
+
+    def rename_project(self, title: str, file: str | None = None, tab_id: str | None = None):
+        """Change a project's name; the file keeps its own name, so links still work."""
+        with self.lock:
+            title = clean_title(title)
+            if file:
+                path = self.find(file)
+                rel = self.rel(path)
+                tab_id = next((t.id for t in self.tabs.values() if t.file == rel), None)
+                if tab_id is None:
+                    if not path.exists():
+                        raise DocError(f"File '{rel}' not found")
+                    doc = from_native(path.read_text(encoding="utf-8"))
+                    doc.title = title
+                    write_atomic(path, to_native(doc).encode("utf-8"))
+                    return
+            self.apply([{"op": "set_title", "title": title}], "Rename project", self.get_tab(tab_id).id)
+
+    def delete_file(self, name: str) -> str:
+        """Take a project out of the data folder (and close its tab). It goes to data/.trash/."""
         with self.lock:
             path = self.find(name)
             if not path.exists():
                 raise DocError(f"File '{self.rel(path)}' not found")
-            if any(t.file == self.rel(path) for t in self.tabs.values()):
-                raise DocError("Close the file's tab before deleting it")
-            path.unlink()
+            rel = self.rel(path)
+            tab = next((t for t in self.tabs.values() if t.file == rel), None)
+            if tab:
+                self._autosave(tab)
+                if tab.conflict:
+                    raise DocError(f"'{rel}' has changes that couldn't be saved. Open it and save or revert it first.")
+            trash = self.data_dir / ".trash" / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 1000000:06d}" / rel
+            trash.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(path, trash)
+            self._thumb(rel).unlink(missing_ok=True)
+            if tab:
+                self.close(tab.id, discard=True)
+            return trash.relative_to(self.data_dir).as_posix()
+
+    # ── thumbnails ─────────────────────────────────────────
+    def _thumb(self, file: str) -> Path:
+        return self.data_dir / ".thumbs" / (self.rel(self.resolve(file, ext="")) + ".jpg")
+
+    def _thumb_stamp(self, file: str) -> int:
+        """Changes when the picture does (the browser caches by it)."""
+        for p in (self._thumb(file), self.data_dir / file):
+            if p.exists():
+                return p.stat().st_mtime_ns // 1000000
+        return 0
+
+    def save_thumbnail(self, tab_id: str, data: bytes):
+        """A picture of a tab, drawn by the browser. Drafts don't keep one."""
+        if not data.startswith(b"\xff\xd8\xff") or len(data) > 2_000_000:
+            raise DocError("A thumbnail must be a JPEG under 2 MB")
+        with self.lock:
+            t = self.get_tab(tab_id)
+            if t.file:
+                write_atomic(self._thumb(t.file), data)
+
+    def thumbnail(self, file: str | None = None, tab_id: str | None = None) -> tuple[bytes, str]:
+        """(content, type): the browser's picture, or the 2D drawing if there is none yet."""
+        with self.lock:
+            if file:
+                thumb = self._thumb(file)
+                if thumb.exists():
+                    return thumb.read_bytes(), "image/jpeg"
+                path = self.resolve(file, ext="")
+                if not path.exists():
+                    raise DocError(f"File '{file}' not found")
+                doc = from_native(path.read_text(encoding="utf-8"))
+            else:
+                doc = self.get_tab(tab_id).doc.clone()
+            return thumbnail_svg(doc).encode("utf-8"), "image/svg+xml"
 
     def import_svg(self, markup: str, layer: str | None = None, new_tab: bool = False,
                    name: str | None = None) -> int:
@@ -550,6 +744,11 @@ class Store:
                 t = Tab("t1", Document.from_json(data["doc"]), data.get("file"), bool(data.get("dirty")))
                 t.saved_fingerprint = data.get("saved_fingerprint")
                 self.tabs, self.active_id, self._next_tab = {"t1": t}, "t1", 2
+            for t in self.tabs.values():
+                if t.file and not t.disk_hash:         # session from before autosave: is the file still the one it had?
+                    path = self.data_dir / t.file
+                    if path.exists() and t.saved_fingerprint == fingerprint(from_native(path.read_text(encoding="utf-8"))):
+                        t.disk_hash = digest(path.read_bytes())
         except FileNotFoundError:
             pass
         except Exception as e:  # corrupt session: start clean but keep the file for inspection
@@ -733,6 +932,45 @@ def coalesce_key(ops: list[dict]) -> str | None:
                f':{op.get("text") is not None}:{op["op"] == "update_element" and op.get("name") is not None}' \
                f':{op.get("coalesce", "")}'
     return None
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_atomic(path: Path, data: bytes):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def card(doc: Document) -> dict:
+    """What the welcome page says about a project."""
+    return {"parts": sum(max(1, g.qty or 1) for g in doc.groups if not g.parent), "elements": len(doc.elements)}
+
+
+def thumbnail_svg(doc: Document) -> str:
+    """The parts (not the notes) as drawn in 2D, filling the picture, with lines visible at card size."""
+    from export import bbox
+    for l in doc.layers:
+        if l.only3d:
+            l.visible = False
+    doc.background = None
+    style = "<style>*{vector-effect:non-scaling-stroke;stroke-width:1px}text{display:none}</style>"
+    shown = {l.name for l in doc.layers if l.visible}
+    cut = {l.name for l in doc.layers if l.visible and l.export}
+    try:
+        box = bbox([e for e in doc.elements if e.layer in cut]) or bbox([e for e in doc.elements if e.layer in shown])
+    except (DocError, ValueError):         # a path that can't be measured: show the whole page
+        box = None
+    x0, y0, x1, y1 = box or (0, 0, doc.width, doc.height)
+    pad = max(x1 - x0, y1 - y0, 1) * 0.03
+    view = f'width="640" height="400" viewBox="{x0 - pad:g} {y0 - pad:g} {x1 - x0 + 2 * pad:g} {y1 - y0 + 2 * pad:g}"'
+
+    def head(m):
+        return re.sub(r'\s(?:width|height|viewBox)="[^"]*"', "", m.group(1))[:-1] + f" {view}>" + style
+    return re.sub(r"(<svg\b[^>]*>)", head, doc.to_svg("file"), count=1)
 
 
 def fingerprint(doc: Document) -> str:

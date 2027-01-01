@@ -41,7 +41,7 @@ input, select, textarea { font: inherit; color: inherit; }
   background: var(--bar); color: var(--bar-text);
   flex-shrink: 0; user-select: none;
 }
-.app-name { font-weight: 700; font-size: 12px; letter-spacing: .5px; margin-right: 8px; }
+.app-name { border: 0; background: none; cursor: pointer; font-weight: 700; font-size: 12px; letter-spacing: .5px; margin-right: 8px; }
 .menubar { display: flex; }
 .menu { position: relative; }
 .menu > .menu-title {
@@ -672,3 +672,46 @@ dialog.wide { min-width: 560px; }
   .menubar { font-size: 12px; }
   .tb-tabs { overflow-x: auto; }
 }
+
+/* ─── Welcome page ─── */
+
+.home { position: fixed; inset: 0; z-index: 40; overflow: auto; background: #f7f7f7; }
+.home-head {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px;
+  padding: 10px 24px; background: var(--bar); color: var(--bar-text);
+}
+.home-logo { margin-right: auto; font-weight: 700; letter-spacing: .5px; }
+.home .btn { display: inline-flex; align-items: center; gap: 6px; }
+.home-head .btn:not(.primary) { background: none; border-color: #555; color: var(--bar-text); }
+.home-head .btn:not(.primary):hover { background: rgba(255,255,255,.12); }
+.home .btn svg { width: 14px; height: 14px; }
+.home-main { max-width: 1200px; margin: 0 auto; padding: 32px 24px; }
+.home-main h1 { margin-bottom: 18px; font-size: 18px; font-weight: 600; }
+.home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; list-style: none; }
+.home-empty { padding: 120px 0; text-align: center; color: var(--muted); }
+.home-empty p { margin-bottom: 16px; }
+.card { position: relative; }
+.card > a {
+  display: block; padding: 8px; color: inherit; text-decoration: none;
+  background: #fff; border: 1px solid var(--border); border-radius: 10px;
+}
+.card > a:hover { border-color: #b5b5b5; box-shadow: 0 3px 14px rgba(0,0,0,.08); }
+.home :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card-pic { aspect-ratio: 16 / 10; overflow: hidden; border-radius: 6px; background: #f0f0f0; }
+.card-pic img { display: block; width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.card h2 { margin: 10px 34px 2px 4px; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card p { margin: 0 34px 4px 4px; font-size: 12px; color: #6b6b6b; }
+.card .warn { color: #a15c00; }
+.card .card-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-more {
+  position: absolute; right: 12px; bottom: 14px; width: 28px; height: 28px;
+  border: 0; border-radius: 50%; background: none; color: #6b6b6b; cursor: pointer; font-size: 16px;
+}
+.card-more:hover, .card-more[aria-expanded=true] { background: #ececec; color: var(--text); }
+.card-menu {
+  position: absolute; right: 12px; bottom: 46px; z-index: 1; min-width: 130px; padding: 4px;
+  background: #fff; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.18);
+}
+.card-menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 5px; background: none; text-align: left; cursor: pointer; }
+.card-menu button:hover { background: #f0f0f0; }
+.card-menu .danger { color: var(--danger); }

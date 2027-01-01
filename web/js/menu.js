@@ -19,7 +19,8 @@ const toggleSide = () => document.dispatchEvent(new CustomEvent('toggle-side'));
 // Items: [label, fn, shortcut, enabled(), checked()] · '-' separator · '# Header'
 const MENUS = [
   ['File', [
-    ['New…', actions.newDocument],
+    ['All projects', () => emit('go-home')],
+    ['New project…', () => actions.newDocument()],
     ['Open…', actions.openDocument, MOD + 'O'],
     ['Open from computer…', actions.openFromComputer],
     '-',
@@ -28,7 +29,7 @@ const MENUS = [
     ['Download project (.kerf)', actions.saveToComputer],
     ['Copy link to this project', actions.copyShareLink, null, () => !!app.server?.file],
     ['Copy tab link for Claude', () => actions.copyTabRef()],
-    ['Revert to saved', actions.revert, null, () => !!app.server?.file],
+    ['Revert to last save…', actions.revert, null, () => !!app.server?.file],
     '-',
     ['# Import'],
     ['SVG into this document…', actions.importSvg, MOD + 'I'],
@@ -274,6 +275,12 @@ document.addEventListener('keydown', (e) => {
   const typing = e.target.matches('textarea, [contenteditable], input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=button])');
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
+
+  if (app.home) {                         // welcome page: the editor underneath doesn't get keys
+    if (mod && k === 'o') { e.preventDefault(); actions.openDocument(); }
+    else if (mod && (k === 's' || k === 'p')) e.preventDefault();
+    return;
+  }
 
   if (mod) {
     const run = (fn) => { e.preventDefault(); fn(); };

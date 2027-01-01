@@ -35,7 +35,7 @@ Kerf is a CAD-style editor for CNC-cut parts: flat parts cut from sheet material
    - `take_screenshot` with `view="2d"`, then `"3d"` and `"3d-exploded"` (needs the editor open in a browser).
 7. **Finish:**
    - notes: `arrange_parts(notes=[...])` writes the cut order, hardware list and assembly/safety notes under the sheets;
-   - `save_document` with a file name;
+   - `save_document` with a file name (from then on it saves itself after every edit; if `get_document_info` shows a `file_conflict`, a script or something else changed the file: ask the user whether to revert to that version or overwrite it);
    - tell the user the share link, `<editor>/?open=<file>` (add `&view=3d` for the 3D view).
    - for a lumber yard (no CNC, plain rectangles): `cut_list` gives the pieces to order and a panel-saw layout; the editor prints it (toolbar **Cut list** → print / save as PDF). Only measured geometry goes on it: anything estimated stays on a non-export reference layer marked "to measure".
    - for the machine: `export_sheets` writes one SVG + DXF per sheet (the SHEETS layer rects, corner at 0,0): one job per blank. Scripts that lay parts out on their own blanks draw them as rects on a SHEETS layer so this works (and check_cnc checks parts are on them). `export_parts` is for nesting software.
@@ -145,7 +145,7 @@ Every tool has an HTTP equivalent on the editor's address:
 - `GET /api/state`: the active document;
 - `POST /api/ops {ops, label, tab?}`: the same ops as `apply_ops` (including `move`, `transform` and `arrange`);
 - `GET /api/check?tab=`: `check_cnc`; `GET /api/assembly?tab=`: `describe_assembly`;
-- `POST /api/file/new|open|save`;
+- `POST /api/file/new|open|save|rename|delete`; `GET /api/projects`: everything on the welcome page;
 - `GET /api/export/cnc|cnc-dxf|parts|project`.
 
 Send `Content-Type: application/json` on POSTs. When the server has a token, add `Authorization: Bearer <token>` to every request.
